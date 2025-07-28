@@ -1,0 +1,3 @@
+/home/Jetpose/FoundationPose/mycpp/build/CMakeFiles/mycpp.dir
+/home/Jetpose/FoundationPose/mycpp/build/CMakeFiles/edit_cache.dir
+/home/Jetpose/FoundationPose/mycpp/build/CMakeFiles/rebuild_cache.dir

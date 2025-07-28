@@ -1,0 +1,6 @@
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+
+ros2_Jetpose/debug
+ros2_Jetpose/ros2_Jetpose/weights*
