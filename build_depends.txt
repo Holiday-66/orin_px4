@@ -1,0 +1,35 @@
+#!/bin/bash
+# important notice:
+# this script is not intended to run directly, it is more of a guide on what you need to install.
+
+# You might need to map the apt package python3-opencv to the conda env rather than install using pip or conda
+# using opencv from pip or conda might not be able to use the visual servoing code
+
+echo "WARNING: This script is not intended to run directly, it is more of a guide on what you need to install."
+
+# the following are for installing the jetpose dependencies
+
+# Install pybind11
+cd ${PROJ_ROOT}/FoundationPose && git clone https://github.com/pybind/pybind11 && \
+    cd pybind11 && git checkout v2.10.0 && \
+    mkdir build && cd build && cmake .. -DCMAKE_BUILD_TYPE=Release -DPYBIND11_INSTALL=ON -DPYBIND11_TEST=OFF && \
+    make -j6 && make install
+
+# Install Eigen
+cd ${PROJ_ROOT}/FoundationPose && wget https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz && \
+    tar xvzf ./eigen-3.4.0.tar.gz && rm ./eigen-3.4.0.tar.gz && \
+    cd eigen-3.4.0 && \
+    mkdir build && \
+    cd build && \
+    cmake .. && \
+    make install
+
+# Clone and install nvdiffrast
+cd ${PROJ_ROOT}/FoundationPose && git clone https://github.com/NVlabs/nvdiffrast && \
+    cd /nvdiffrast && pip install .
+
+# Install mycpp
+cd ${PROJ_ROOT}/FoundationPose/mycpp/ && \
+rm -rf build && mkdir -p build && cd build && \
+cmake .. && \
+make -j$(nproc)

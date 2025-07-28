@@ -1,3 +1,6 @@
+import os
+code_dir = os.path.dirname(os.path.realpath(__file__))
+
 import cv2
 import numpy as np
 import pyrealsense2 as rs
@@ -8,7 +11,7 @@ import random
 
 def create_mask():
     points = []
-    mask_path = './mask.png'
+    mask_path = f'{code_dir}/mask.png'
 
     def select_points(event, x, y, flags, param):
         if event == cv2.EVENT_LBUTTONDOWN:
@@ -70,7 +73,7 @@ def create_mask():
 
 def seg_create_mask(
     conf_threshold: float = 0.1,
-    mask_path: str = './mask.png',
+    mask_path: str = f'{code_dir}/mask.png',
     max_outline_masks: int = None
 ) -> str:
     """
@@ -100,9 +103,9 @@ def seg_create_mask(
         H, W = image.shape[:2]
 
         # 2. Load YOLO segmentation model
-        # model = YOLO("yolo11n-seg.pt")
-        # model = SAM('sam2.1_t.pt')
-        model = FastSAM("FastSAM-s.pt")
+        # model = YOLO(f'{code_dir}/weights/yolo11n-seg.pt')
+        # model = SAM(f'{code_dir}/weights/sam2.1_t.pt')
+        model = FastSAM(f'{code_dir}/weights/FastSAM-s.pt')
         results = model(image, conf=conf_threshold)
         masks = results[0].masks.data  # shape: [N, H, W], dtype: bool
         N = masks.shape[0]
