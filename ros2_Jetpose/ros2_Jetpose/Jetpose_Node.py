@@ -6,7 +6,7 @@
 
 import rclpy
 from rclpy.node import Node
-from std_msgs.msg import Float64MultiArray
+from std_msgs.msg import Float64MultiArray, String, Bool
 from geometry_msgs.msg import PoseStamped, TransformStamped
 from tf2_ros import TransformBroadcaster
 import os, sys
@@ -72,11 +72,25 @@ class Jetpose_Node(Node):
         # self.world_T_cam      = np.array(p("world_T_cam").value).reshape(4,4)
         self.parent_frame     = "camera_frame"        # must match the frame that already exists
         self.child_frame      = "object"
+        self.change           = False
+        self.change_to        = ""
 
         # --- Publishers -------------------------------------------------------
         self.rot_pub  = self.create_publisher(Float64MultiArray, "detected_rotation_matrix", 10)
         self.pose_pub = self.create_publisher(PoseStamped,       "detected_object_pose",     10)
         self.tfb      = TransformBroadcaster(self)
+
+        # self.change_sub = self.create_subscription(
+        #     Bool,
+        #     'topic',
+        #     self.change_callback,
+        #     10)
+        
+        # self.change_to_sub = self.create_subscription(
+        #     String,
+        #     'topic',
+        #     self.change_to_callback,
+        #     10)
 
         # one‑time mask acquisition (interactive)
         self.mask = seg_create_mask()
@@ -126,6 +140,12 @@ class Jetpose_Node(Node):
         # --- processing loop ---------------------------------------------------
         self.i_frame = 0
         self.timer = self.create_timer(1.0/30.0, self.process_frame)
+    
+    # def change_callback(self, msg):
+    #     self.change = msg.data
+
+    # def change_to_callback(self, msg):
+    #     self.change_to = msg.data
 
     # -------------------------------------------------------------------------
     def process_frame(self):

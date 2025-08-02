@@ -31,7 +31,7 @@ def launch_setup(context, *args, **kwargs):
         'connector': '/home/cv_ws/src/ros2_Jetpose/models/connector.obj',
         'base_1':      '/home/cv_ws/src/ros2_Jetpose/models/base_1.obj',
         'base_2':   '/home/cv_ws/src/ros2_Jetpose/models/base_2.obj',
-        'stop_sign':   '/home/cv_ws/src/ros2_Jetpose/models/stop_sign.obj',    # TODO: add this model to path
+        'stop_sign':   '/home/cv_ws/src/ros2_Jetpose/models/stop_sign/stop_sign.obj',
     }
     # Fallback if an unknown key is passed
     mesh_file = mesh_paths.get(mesh_name,
