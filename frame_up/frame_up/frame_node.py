@@ -49,9 +49,9 @@ class FrameNode(Node):
         self.declare_parameter("drone_name", "drone")        # rigid-body name in Vicon
         # Fixed camera transform wrt drone (rotation as 3×3 row-major + translation)
         self.declare_parameter("camera_rotation",
-                               [1.0, 0.0, 0.0,
-                                0.0, 1.0, 0.0,
-                                0.0, 0.0, 1.0])
+                               [0.0, 0.0, 1.0,
+                                -1.0, 0.0, 0.0,
+                                0.0, -1.0, 0.0 ])
         self.declare_parameter("camera_translation", [0.0, 0.0, 0.0])
 
         hostname        = self.get_parameter("hostname").get_parameter_value().string_value

@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
+import sys
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Vector3
 
 import cv2, numpy as np, math, time
 
+
 # ─── Camera pipeline ───────────────────────────────────────────────────────────
 SENSOR_ID  = 0          # 0 for CAM0, 1 for CAM1 on Xavier/Orin
-FPS        = 30         # camera fps
+FPS        = 10         # camera fps
 OUT_W, OUT_H = 1640, 1232  # final frame size
 
 gst_pipeline = (
     f"nvarguscamerasrc sensor_id={SENSOR_ID} ! video/x-raw(memory:NVMM),"
     f"width=(int){OUT_W}, height=(int){OUT_H},"
     f"format=(string)NV12,framerate=(fraction){FPS}/1 !"
-    "nvvidconv ! video/x-raw,format=(string)BGRx ! videoconvert ! appsink"
+    "nvvidconv ! video/x-raw,format=(string)BGRx ! appsink"
 )
 
 # ─── Detection parameters (unchanged) ──────────────────────────────────────────
@@ -60,10 +62,13 @@ class VS_node(Node):
         self.CNT = template_contour(self.template_path)
 
         # publisher for dx, dy, Z_surface
-        self.pub = self.create_publisher(Vector3, 'circle_offset', 10)
+        self.pub = self.create_publisher(Vector3, 'center_offset', 10)
 
-        # open camera
-        self.cap = cv2.VideoCapture(gst_pipeline, cv2.CAP_GSTREAMER)
+        self.cap = cv2.VideoCapture(
+            gst_pipeline,
+            cv2.CAP_GSTREAMER
+        )
+
         if not self.cap.isOpened():
             self.get_logger().error("Could not open Jetson camera")
             rclpy.shutdown()
@@ -76,7 +81,7 @@ class VS_node(Node):
         self.t0 = time.time()
 
         # timer-driven processing at ~FPS
-        self.create_timer(1.0 / FPS, self.process_frame)
+        self.create_timer(1.0 / 10, self.process_frame)
 
     def process_frame(self):
         ok, frame = self.cap.read()
@@ -84,6 +89,15 @@ class VS_node(Node):
             self.get_logger().error("Frame grab failed, exiting.")
             rclpy.shutdown()
             return
+        
+        side = 1000
+
+        x0 = (OUT_W - side) // 2
+        y0 = (OUT_H - side) // 2
+
+        x_shift = 100
+        # y_shift = 100
+        frame = frame[y0:y0+side, x0 + x_shift:x0 + x_shift + side]
 
         self.frame_id += 1
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
@@ -92,9 +106,13 @@ class VS_node(Node):
         # threshold + contours
         _, bw = cv2.threshold(gray, 0, 255,
                               cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        # cnts, _ = cv2.findContours(bw,
+        #                     cv2.RETR_EXTERNAL,
+        #                     cv2.CHAIN_APPROX_TC89_KCOS)
+        
         cnts, _ = cv2.findContours(bw,
-                            cv2.RETR_EXTERNAL,
-                            cv2.CHAIN_APPROX_TC89_KCOS)
+                            cv2.RETR_TREE,
+                            cv2.CHAIN_APPROX_SIMPLE)
 
         best = None
         for cnt in cnts:
@@ -116,6 +134,9 @@ class VS_node(Node):
             if best is None or s_tot < best[0]:
                 best = (s_tot, x, y, r,
                         1 - s_shape, s_center, s_pred, s_rad)
+                
+        if self.verbose:
+            vis = frame.copy()
 
         if best:
             sT, x, y, r, ss, sc, sp, sr = best
@@ -123,45 +144,52 @@ class VS_node(Node):
             # compute distance and offsets
             Z_center  = (F_PX * R_REAL_CM) / r
             Z_surface = Z_center - R_REAL_CM
-            dx_px = x - OUT_W/2
-            dy_px = y - OUT_H/2
+            dx_px = x - side/2
+            dy_px = y - side/2
             dx = dx_px * Z_center / F_PX
             dy = dy_px * Z_center / F_PX
 
             # publish dx, dy, Z_surface
-            msg = Vector3(x=dx, y=dy, z=Z_surface)
+            msg = Vector3(x=dy, y=dx, z=Z_surface)
             self.pub.publish(msg)
 
             # optionally visualize
             if self.verbose:
-                vis = frame.copy()
                 cv2.circle(vis, (x, y), r, (0, 255, 0), 2)
                 cv2.circle(vis, (x, y), 3, (0, 0, 255), -1)
-                txt = (f"Dist={Z_surface:5.1f}cm  "
+                txt = (f"Dist={Z_surface:5.1f}m  "
                        f"dx={dx:+.5f}m dy={dy:+.5f}m  "
                        f"Tot={sT:.3f} S={ss:.3f} "
                        f"Cen={sc:.2f} Pred={sp:.2f} Rad={sr:.2f}")
                 cv2.putText(vis, txt, (10, 30),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5,
                             (255, 255, 255), 2)
-                vis = cv2.resize(vis, None, fx=0.5, fy=0.5)
-                cv2.imshow("2-layer + radius (Jetson CSI)", vis)
-                if cv2.waitKey(1) & 0xFF == 27:
-                    self.get_logger().info("ESC pressed, shutting down.")
-                    rclpy.shutdown()
 
             # update history
             self.prev_c, self.prev_r = (x, y), r
         else:
             self.prev_c = self.prev_r = None
+        
+        if self.verbose:
+            vis = cv2.resize(vis, None, fx=0.5, fy=0.5)
+            cv2.imshow("2-layer + radius (Jetson CSI)", vis)
+            if cv2.waitKey(1) & 0xFF == 27:
+                self.get_logger().info("ESC pressed, shutting down.")
+                rclpy.shutdown()
 
     def destroy_node(self):
         super().destroy_node()
         if self.cap.isOpened():
             self.cap.release()
+        # self.cap.release()
+        # self.cap.running = False
         cv2.destroyAllWindows()
 
 def main(args=None):
+    import sys
+    print("PYTHON  :", sys.executable)
+    print("OPENCV  :", cv2.__version__)
+    print("GSTream :", "YES" if "GStreamer" in cv2.getBuildInformation() else "NO")
     rclpy.init(args=args)
     node = VS_node()
     try:

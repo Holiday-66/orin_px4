@@ -30,7 +30,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         # make sure you also declared verbose earlier
-        DeclareLaunchArgument('verbose', default_value='true'),
+        DeclareLaunchArgument('verbose', default_value='True'),
         declare_arg,
         two_layer_node,
     ])

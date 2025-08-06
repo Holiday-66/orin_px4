@@ -12,10 +12,10 @@ def generate_launch_description():
                 {"hostname": "192.17.163.14"},
                 {"drone_name": "ngd"},
                 # Example camera extrinsics (translation 0,0,0.05 m; 180° yaw):
-                {"camera_translation": [0.0, 0.0, 0.05]},
-                {"camera_rotation": [ -1.0, 0.0, 0.0,
-                                       0.0, -1.0, 0.0,
-                                       0.0,  0.0, 1.0 ]},
+                {"camera_translation": [0.0, 0.0, 0.0]},
+                {"camera_rotation": [0.0, 0.0, 1.0,
+                                     -1.0, 0.0, 0.0,
+                                     0.0, -1.0, 0.0 ]},
             ],
             output="screen",
         )

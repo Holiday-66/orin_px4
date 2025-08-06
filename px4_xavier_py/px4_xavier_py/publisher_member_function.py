@@ -19,6 +19,7 @@ from rclpy.node import Node
 from px4_msgs.msg import VehicleOdometry
 from px4_msgs.msg import VehicleCommand
 from geometry_msgs.msg import PoseStamped
+# from vicon_receiver.msg import Position
 
 
 class PX4AndXavier(Node):
@@ -28,9 +29,8 @@ class PX4AndXavier(Node):
 
         self.odom_pub = self.create_publisher(VehicleOdometry, '/fmu/in/vehicle_visual_odometry', 10)
         self.mocap_sub = self.create_subscription(PoseStamped, '/vicon/ngd/ngd', self.vicon_callback, 10)
-
         # self.command_pub = self.create_publisher(VehicleCommand, '/fmu/in/vehicle_command', 10)
-
+        # self.mocap_sub = self.create_subscription(Position, '/vicon/ngd/ngd', self.vicon_callback, 10)
     def vicon_callback(self, msg):
         # Msg to publish
         vehicle_odom = VehicleOdometry()
@@ -57,6 +57,10 @@ class PX4AndXavier(Node):
         px = msg.pose.position.x
         py = msg.pose.position.y
         pz = msg.pose.position.z
+
+        # px = msg.x_trans
+        # py = msg.y_trans
+        # pz = msg.z_trans
         # vehicle_odom.position = [-py, px, pz] # NWU to ENU
         vehicle_odom.position = [px, -py, -pz] # NWU to NED
 
@@ -65,6 +69,11 @@ class PX4AndXavier(Node):
         oy = msg.pose.orientation.y
         oz = msg.pose.orientation.z
         ow = msg.pose.orientation.w
+
+        # ox = msg.x_rot
+        # oy = msg.y_rot
+        # oz = msg.z_rot
+        # ow = msg.w
         # vehicle_odom.q = [ow, -oy, ox, oz] # NWU to ENU
         vehicle_odom.q = [ow, ox, -oy, -oz] # NWU to NED
 

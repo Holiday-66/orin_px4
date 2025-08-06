@@ -56,7 +56,8 @@ class Jetpose_Node(Node):
         super().__init__("Jetpose_Node")
 
         # --- ROS parameters ---------------------------------------------------
-        self.declare_parameter("mesh_file", "/home/cv_ws/src/ros2_Jetpose/models/connector.obj")
+        # self.declare_parameter("mesh_file", "/home/cv_ws/src/ros2_Jetpose/models/connector.obj")
+        self.declare_parameter("mesh_file", "/home/cv_ws/src/ros2_Jetpose/models/base_2.obj")
         self.declare_parameter("est_refine_iter", 5)
         self.declare_parameter("track_refine_iter", 2)
         self.declare_parameter("debug", 0)
@@ -70,7 +71,7 @@ class Jetpose_Node(Node):
         self.debug            = p("debug").value
         self.debug_dir        = "/home/cv_ws/src/ros2_Jetpose/debug"
         # self.world_T_cam      = np.array(p("world_T_cam").value).reshape(4,4)
-        self.parent_frame     = "camera_frame"        # must match the frame that already exists
+        self.parent_frame     = "camera"        # must match the frame that already exists
         self.child_frame      = "object"
         self.change           = False
         self.change_to        = ""
@@ -117,11 +118,13 @@ class Jetpose_Node(Node):
         print(self.mesh_file)
         mesh_load = trimesh.load(self.mesh_file, file_type='obj', force='mesh')
         mesh_load.apply_scale(0.01)
+        print(f"Mesh loaded: {self.mesh_file}")
         self.bbox_to_origin, ext = trimesh.bounds.oriented_bounds(mesh_load)
         self.bbox = np.stack([-ext/2, ext/2], axis=0).reshape(2,3)
-        mesh = trimesh_add_pure_colored_texture(mesh_load,
-                                                color=np.array([255,255,255]),
-                                                resolution=10)
+        # mesh = trimesh_add_pure_colored_texture(mesh_load,
+        #                                         color=np.array([255,255,255]),
+        #                                         resolution=10)
+        mesh = mesh_load
         self.to_origin, extents = trimesh.bounds.oriented_bounds(mesh)
         self.bbox = np.stack([-extents/2, extents/2], axis=0).reshape(2,3)
 
@@ -139,7 +142,7 @@ class Jetpose_Node(Node):
 
         # --- processing loop ---------------------------------------------------
         self.i_frame = 0
-        self.timer = self.create_timer(1.0/30.0, self.process_frame)
+        self.timer = self.create_timer(0.05, self.process_frame)
     
     # def change_callback(self, msg):
     #     self.change = msg.data
@@ -175,33 +178,28 @@ class Jetpose_Node(Node):
                                             K=self.cam_K,
                                             iteration=self.track_refine_iter)
 
-        # ------------ camera→object  →  world→object --------------------------
-        # world_T_obj = self.world_T_cam @ pose_cam
-        # R = world_T_obj[:3,:3]
-        # t = world_T_obj[:3, 3]
+            # ---- publish rotation matrix -----------------------------------------
+            rot_msg = Float64MultiArray()
+            rot_msg.data = pose.reshape(-1).tolist()
+            self.rot_pub.publish(rot_msg)
 
-        # ---- publish rotation matrix -----------------------------------------
-        rot_msg = Float64MultiArray()
-        rot_msg.data = pose.reshape(-1).tolist()
-        self.rot_pub.publish(rot_msg)
+            # ---- tf broadcast ----------------------------------------------------
+            R = pose[:3, :3]
+            t = pose[:3, 3]
 
-        # ---- tf broadcast ----------------------------------------------------
-        R = pose[:3, :3]
-        t = pose[:3, 3]
-
-        # tfm = TransformStamped()
-        # tfm.header.stamp = self.get_clock().now().to_msg()
-        # tfm.header.frame_id = self.parent_frame      #  camera_frame
-        # tfm.child_frame_id  = self.child_frame       #  object
-        # tfm.transform.translation.x = t[0]
-        # tfm.transform.translation.y = t[1]
-        # tfm.transform.translation.z = t[2]
-        # qx,qy,qz,qw = to_quat(R)
-        # tfm.transform.rotation.x = qx
-        # tfm.transform.rotation.y = qy
-        # tfm.transform.rotation.z = qz
-        # tfm.transform.rotation.w = qw
-        # self.tfb.sendTransform(tfm)
+            tfm = TransformStamped()
+            tfm.header.stamp = self.get_clock().now().to_msg()
+            tfm.header.frame_id = self.parent_frame      #  camera_frame
+            tfm.child_frame_id  = self.child_frame       #  object
+            tfm.transform.translation.x = float(t[0])
+            tfm.transform.translation.y = float(t[1])
+            tfm.transform.translation.z = float(t[2])
+            qx,qy,qz,qw = to_quat(R)
+            tfm.transform.rotation.x = float(qx)
+            tfm.transform.rotation.y = float(qy)
+            tfm.transform.rotation.z = float(qz)
+            tfm.transform.rotation.w = float(qw)
+            self.tfb.sendTransform(tfm)
 
         self.i_frame += 1
 
