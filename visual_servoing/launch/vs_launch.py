@@ -23,14 +23,14 @@ def generate_launch_description():
         name='VS_node',
         output='screen',
         parameters=[{
-            'verbose': LaunchConfiguration('verbose'),
+            'debug': LaunchConfiguration('debug'),
             'template_path': template_cfg,            # <-- your string param here
         }],
     )
 
     return LaunchDescription([
-        # make sure you also declared verbose earlier
-        DeclareLaunchArgument('verbose', default_value='True'),
+        # make sure you also declared debug earlier
+        DeclareLaunchArgument('debug', default_value='0'),
         declare_arg,
         two_layer_node,
     ])

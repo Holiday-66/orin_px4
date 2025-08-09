@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import sys
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Vector3
@@ -11,12 +10,26 @@ import cv2, numpy as np, math, time
 SENSOR_ID  = 0          # 0 for CAM0, 1 for CAM1 on Xavier/Orin
 FPS        = 10         # camera fps
 OUT_W, OUT_H = 1640, 1232  # final frame size
+VIS_SCALE = 0.5  # for visualization
+
+# gst_pipeline = (
+#     f"nvarguscamerasrc sensor_id={SENSOR_ID} ! video/x-raw(memory:NVMM),"
+#     f"width=(int){OUT_W}, height=(int){OUT_H},"
+#     f"format=(string)NV12,framerate=(fraction){FPS}/1 !"
+#     "nvvidconv ! video/x-raw,format=(string)BGRx ! appsink"
+# )
 
 gst_pipeline = (
-    f"nvarguscamerasrc sensor_id={SENSOR_ID} ! video/x-raw(memory:NVMM),"
+    f"nvarguscamerasrc sensor_id={SENSOR_ID} "
+    # --- manual exposure settings ---
+    # "aelock=1 "
+    # 'exposuretimerange="8000000 8000000" '
+    # 'gainrange="128 128" '
+    # ----------------------------------
+    "! video/x-raw(memory:NVMM),"
     f"width=(int){OUT_W}, height=(int){OUT_H},"
-    f"format=(string)NV12,framerate=(fraction){FPS}/1 !"
-    "nvvidconv ! video/x-raw,format=(string)BGRx ! appsink"
+    f"format=(string)NV12,framerate=(fraction){FPS}/1 ! "
+    "nvvidconv quality=50000 ! video/x-raw,format=(string)BGRx ! appsink"
 )
 
 # ─── Detection parameters (unchanged) ──────────────────────────────────────────
@@ -54,10 +67,10 @@ def score_candidate(x, y, r, s_shape, prev_c, prev_r):
 class VS_node(Node):
     def __init__(self):
         super().__init__('VS_node')
-        # declare and read verbose parameter
-        self.declare_parameter('verbose', True)
+        # declare and read debug parameter
+        self.declare_parameter('debug', 0)
         self.declare_parameter('template_path', "/home/cv_ws/src/visual_servoing/visual_servoing/cutout.png")
-        self.verbose = self.get_parameter('verbose').value
+        self.debug = self.get_parameter('debug').value
         self.template_path = self.get_parameter('template_path').value
         self.CNT = template_contour(self.template_path)
 
@@ -102,10 +115,15 @@ class VS_node(Node):
         self.frame_id += 1
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         gray = cv2.medianBlur(gray, 5)
+        gray = cv2.GaussianBlur(gray, (9,9), 1.5)
 
         # threshold + contours
-        _, bw = cv2.threshold(gray, 0, 255,
-                              cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        # _, bw = cv2.threshold(gray, 0, 255,
+        #                       cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        bw = cv2.adaptiveThreshold(gray, 255,
+                           cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                           cv2.THRESH_BINARY, 11, 2)
+
         # cnts, _ = cv2.findContours(bw,
         #                     cv2.RETR_EXTERNAL,
         #                     cv2.CHAIN_APPROX_TC89_KCOS)
@@ -125,7 +143,7 @@ class VS_node(Node):
 
             (x_f, y_f), r_f = cv2.minEnclosingCircle(cnt)
             x, y, r = int(round(x_f)), int(round(y_f)), int(round(r_f))
-            if r < MIN_R:
+            if r < MIN_R or r > side // 2:
                 continue
 
             s_tot, s_center, s_pred, s_rad = score_candidate(
@@ -135,7 +153,12 @@ class VS_node(Node):
                 best = (s_tot, x, y, r,
                         1 - s_shape, s_center, s_pred, s_rad)
                 
-        if self.verbose:
+        if self.debug > 1:
+            vis_cnts = frame.copy()
+            cv2.drawContours(vis_cnts, cnts, -1, (0, 255, 0), 2)
+            cv2.imshow("Contours", cv2.resize(vis_cnts, None, fx=VIS_SCALE, fy=VIS_SCALE))
+        
+        if self.debug > 0:
             vis = frame.copy()
 
         if best:
@@ -150,11 +173,18 @@ class VS_node(Node):
             dy = dy_px * Z_center / F_PX
 
             # publish dx, dy, Z_surface
-            msg = Vector3(x=dy, y=dx, z=Z_surface)
+            msg = Vector3(x=dy, y=-dx, z=Z_surface)
             self.pub.publish(msg)
 
             # optionally visualize
-            if self.verbose:
+            if self.debug > 0:
+                overlay = vis.copy()                       # keep original frame in vis
+                cv2.circle(overlay, (x, y), r, (0, 255, 0), -1)  # -1  ⇒  filled
+
+                # --- 2) blend it back with some transparency ---
+                alpha = 0.35                               # 0 = invisible, 1 = solid green
+                vis = cv2.addWeighted(overlay, alpha, vis, 1 - alpha, 0)
+
                 cv2.circle(vis, (x, y), r, (0, 255, 0), 2)
                 cv2.circle(vis, (x, y), 3, (0, 0, 255), -1)
                 txt = (f"Dist={Z_surface:5.1f}m  "
@@ -169,10 +199,9 @@ class VS_node(Node):
             self.prev_c, self.prev_r = (x, y), r
         else:
             self.prev_c = self.prev_r = None
-        
-        if self.verbose:
-            vis = cv2.resize(vis, None, fx=0.5, fy=0.5)
-            cv2.imshow("2-layer + radius (Jetson CSI)", vis)
+
+        if self.debug > 0:
+            cv2.imshow("2-layer + radius (Jetson CSI)", cv2.resize(vis, None, fx=VIS_SCALE, fy=VIS_SCALE))
             if cv2.waitKey(1) & 0xFF == 27:
                 self.get_logger().info("ESC pressed, shutting down.")
                 rclpy.shutdown()
@@ -181,15 +210,9 @@ class VS_node(Node):
         super().destroy_node()
         if self.cap.isOpened():
             self.cap.release()
-        # self.cap.release()
-        # self.cap.running = False
         cv2.destroyAllWindows()
 
 def main(args=None):
-    import sys
-    print("PYTHON  :", sys.executable)
-    print("OPENCV  :", cv2.__version__)
-    print("GSTream :", "YES" if "GStreamer" in cv2.getBuildInformation() else "NO")
     rclpy.init(args=args)
     node = VS_node()
     try:
