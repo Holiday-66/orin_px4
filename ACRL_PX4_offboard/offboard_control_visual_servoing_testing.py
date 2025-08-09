@@ -45,7 +45,7 @@ class OffboardControl(Node):
         self.vehicle_odometry_subscriber = self.create_subscription(
             VehicleOdometry, '/fmu/out/vehicle_odometry', self.vehicle_odometry_callback, qos_profile)
         self.servo_sub = self.create_subscription(
-            Vector3, '/servo/error', self.servo_callback, qos_profile) 
+            Vector3, '/center_offset', self.servo_callback, 10) 
 
         # timer, 0.02s period
         self.timer = self.create_timer(1/50, self.timer_callback)
@@ -54,7 +54,8 @@ class OffboardControl(Node):
         self.path = []
         self.path_index = 0
 
-        self.state = "BOOT"
+        self.fly_state = "BOOT"
+        self.state = [0, 0, 0] + [0, 0, 0] + [1, 0, 0, 0] + [0, 0, 0]
         self.locations = [
             np.array([0.0, 0.0, -0.7]),  # pre-takeoff location
             np.array([0.0, 0.0, -1.5]),  # Take-off location, assume it's "home"
@@ -93,6 +94,9 @@ class OffboardControl(Node):
     
     def servo_callback(self, msg: Vector3):
         # need to transform into ned
+        if msg is None:
+            self.get_logger().warn("Received None message in servo_callback")
+            return
         self.servo_err[:] = [msg.x, msg.y, msg.z]
         self.servo_ts = self.get_clock().now()
 
@@ -309,8 +313,8 @@ class OffboardControl(Node):
                 and pz > self.landing_alt):      # NED z 负值更大
             # 继续下沉直到高度阈值
             pass
-        elif pz <= self.landing_alt:
-            self.state = "LAND"  
+        elif pz >= self.landing_alt:
+            self.fly_state = "LAND"  
     
     def publish_vehicle_command(self, command, **params) -> None:
         """Publish a vehicle command."""
@@ -345,7 +349,7 @@ class OffboardControl(Node):
         # --------------------------------------
         # 1. 发送 10 个虚拟 set-point 进入 OFFBOARD
         # --------------------------------------
-        if self.state == "BOOT":
+        if self.fly_state == "BOOT":
             if self.offboard_setpoint_counter < 10:
                 # 随便发一个当前位置 set-point
                 sp = TrajectorySetpoint()
@@ -363,7 +367,7 @@ class OffboardControl(Node):
             elif self.offboard_setpoint_counter == 11:
                 self.arm()                              # 解锁电机
                 # 状态切到飞航点
-                self.state = "MISSION"
+                self.fly_state = "MISSION"
                 self.offboard_setpoint_counter += 1
                 self.get_logger().info(">>> BOOT 完成，进入 MISSION")
                 return
@@ -371,7 +375,7 @@ class OffboardControl(Node):
         # --------------------------------------
         # 2. 按航点飞行
         # --------------------------------------
-        if self.state == "MISSION":
+        if self.fly_state == "MISSION":
             target_wp = self.locations[self.location_index]
             self.move_to_position(target_wp)
 
@@ -385,7 +389,7 @@ class OffboardControl(Node):
 
                 # 所有航点飞完，进入视觉伺服
                 if self.location_index >= len(self.locations):
-                    self.state = "SERVOING"
+                    self.fly_state = "SERVOING"
                     self.get_logger().info(">>> 所有航点完成，进入 SERVOING")
 
             return   # 使命阶段本轮结束
@@ -393,7 +397,7 @@ class OffboardControl(Node):
         # --------------------------------------
         # 3. 视觉伺服：根据 (dx,dy,dz) 微调 + 下沉
         # --------------------------------------
-        if self.state == "SERVOING":
+        if self.fly_state == "SERVOING":
             # 若 (dx,dy,dz) 超时 0.2 s，暂不动作
             if (self.get_clock().now() - self.servo_ts).nanoseconds > 2e8:
                 self.get_logger().warn("视觉数据超时，悬停等待…")
@@ -402,8 +406,8 @@ class OffboardControl(Node):
             self.servoing_step()   # 见前文实现
 
             # 条件：高度 ≤ self.landing_alt (-0.15 m) → 切 LAND
-            if self.vehicle_local_position.z <= self.landing_alt:
-                self.state = "LAND"
+            if self.vehicle_local_position.z >= self.landing_alt:
+                self.fly_state = "LAND"
                 self.get_logger().info(">>> SERVOING 完成，进入 LAND")
 
             return
@@ -411,17 +415,17 @@ class OffboardControl(Node):
         # --------------------------------------
         # 4. LAND → DISARM → DONE
         # --------------------------------------
-        if self.state == "LAND":
+        if self.fly_state == "LAND":
             self.land()               # 发布 PX4 NAV_LAND
-            self.state = "DISARM_WAIT"
+            self.fly_state = "DISARM_WAIT"
             self.land_start_ts = self.get_clock().now()
             return
 
-        if self.state == "DISARM_WAIT":
+        if self.fly_state == "DISARM_WAIT":
             # 着陆 4 s 后自动解锁并退出
             if (self.get_clock().now() - self.land_start_ts).nanoseconds > 4e9:
                 self.disarm()
-                self.state = "DONE"
+                self.fly_state = "DONE"
                 self.get_logger().info(">>> 着陆并解锁完成，任务结束")
             return
 
