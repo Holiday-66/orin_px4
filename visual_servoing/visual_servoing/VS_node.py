@@ -38,7 +38,7 @@ MIN_R, MIN_AREA         = 20, 500
 SCORE_THR, FILL_THR     = 0.06, 0.5
 W_SHAPE, W_CENTER, W_PRED, W_RAD = 1.0, 0.8, 1.5, 1.0
 F_PX         = 1068.645      # calibrated focal length in px
-R_REAL_CM    = 2.5 / 100     # 2.5 cm → 0.025 m
+R_REAL_CM    = (55/2) / 1000
 diag    = math.hypot(OUT_W, OUT_H)
 
 def template_contour(path: str):
@@ -120,9 +120,14 @@ class VS_node(Node):
         # threshold + contours
         # _, bw = cv2.threshold(gray, 0, 255,
         #                       cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+
+        # bw = cv2.adaptiveThreshold(gray, 255,
+        #                    cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        #                    cv2.THRESH_BINARY, 21, 2)
+        
         bw = cv2.adaptiveThreshold(gray, 255,
                            cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
-                           cv2.THRESH_BINARY, 11, 2)
+                           cv2.THRESH_BINARY_INV, 31, 2)
 
         # cnts, _ = cv2.findContours(bw,
         #                     cv2.RETR_EXTERNAL,
