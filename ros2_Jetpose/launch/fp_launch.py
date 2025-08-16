@@ -32,6 +32,10 @@ def launch_setup(context, *args, **kwargs):
         'base_1':      '/home/cv_ws/src/ros2_Jetpose/models/base_1.obj',
         'base_2':   '/home/cv_ws/src/ros2_Jetpose/models/base_2.obj',
         'stop_sign':   '/home/cv_ws/src/ros2_Jetpose/models/stop_sign/stop_sign.obj',
+        'base_cone_nohead': '/home/cv_ws/src/ros2_Jetpose/models/base_cone_nohead.obj',
+        'base_ball':        '/home/cv_ws/src/ros2_Jetpose/models/base_ball.obj',
+        'base_cube':       '/home/cv_ws/src/ros2_Jetpose/models/base_cube.obj',
+        'base_cylinder':   '/home/cv_ws/src/ros2_Jetpose/models/base_cylinder.obj'
     }
     # Fallback if an unknown key is passed
     mesh_file = mesh_paths.get(mesh_name,

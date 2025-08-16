@@ -8,7 +8,7 @@ import cv2, numpy as np, math, time
 
 # ─── Camera pipeline ───────────────────────────────────────────────────────────
 SENSOR_ID  = 0          # 0 for CAM0, 1 for CAM1 on Xavier/Orin
-FPS        = 10         # camera fps
+FPS        = 25         # camera fps
 OUT_W, OUT_H = 1640, 1232  # final frame size
 VIS_SCALE = 0.5  # for visualization
 
@@ -23,8 +23,8 @@ gst_pipeline = (
     f"nvarguscamerasrc sensor_id={SENSOR_ID} "
     # --- manual exposure settings ---
     # "aelock=1 "
-    # 'exposuretimerange="8000000 8000000" '
-    # 'gainrange="128 128" '
+    # 'exposuretimerange="32000000 32000000" '  # min 13000, max 683709000 in ns
+    # 'gainrange="8 10.625" '                 # gain range 1.0 - 10.625
     # ----------------------------------
     "! video/x-raw(memory:NVMM),"
     f"width=(int){OUT_W}, height=(int){OUT_H},"
@@ -38,7 +38,7 @@ MIN_R, MIN_AREA         = 20, 500
 SCORE_THR, FILL_THR     = 0.06, 0.5
 W_SHAPE, W_CENTER, W_PRED, W_RAD = 1.0, 0.8, 1.5, 1.0
 F_PX         = 1068.645      # calibrated focal length in px
-R_REAL_CM    = (55/2) / 1000
+R_REAL_CM    = (70/2) / 1000
 diag    = math.hypot(OUT_W, OUT_H)
 
 def template_contour(path: str):
@@ -69,8 +69,10 @@ class VS_node(Node):
         super().__init__('VS_node')
         # declare and read debug parameter
         self.declare_parameter('debug', 0)
-        self.declare_parameter('template_path', "/home/cv_ws/src/visual_servoing/visual_servoing/cutout.png")
+        self.declare_parameter('mode', 0)
+        self.declare_parameter('template_path', "/home/cv_ws/src/visual_servoing/visual_servoing/square.png")
         self.debug = self.get_parameter('debug').value
+        self.mode = self.get_parameter('mode').value
         self.template_path = self.get_parameter('template_path').value
         self.CNT = template_contour(self.template_path)
 
@@ -94,7 +96,7 @@ class VS_node(Node):
         self.t0 = time.time()
 
         # timer-driven processing at ~FPS
-        self.create_timer(1.0 / 10, self.process_frame)
+        self.create_timer(1.0 / FPS, self.process_frame)
 
     def process_frame(self):
         ok, frame = self.cap.read()
@@ -132,7 +134,7 @@ class VS_node(Node):
         # cnts, _ = cv2.findContours(bw,
         #                     cv2.RETR_EXTERNAL,
         #                     cv2.CHAIN_APPROX_TC89_KCOS)
-        
+
         cnts, _ = cv2.findContours(bw,
                             cv2.RETR_TREE,
                             cv2.CHAIN_APPROX_SIMPLE)

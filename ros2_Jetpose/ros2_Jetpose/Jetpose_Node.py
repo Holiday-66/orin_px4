@@ -59,7 +59,7 @@ class Jetpose_Node(Node):
         # self.declare_parameter("mesh_file", "/home/cv_ws/src/ros2_Jetpose/models/connector.obj")
         self.declare_parameter("mesh_file", "/home/cv_ws/src/ros2_Jetpose/models/base_2.obj")
         self.declare_parameter("est_refine_iter", 5)
-        self.declare_parameter("track_refine_iter", 2)
+        self.declare_parameter("track_refine_iter", 4)
         self.declare_parameter("debug", 0)
         # world_T_cam: 16‑element row‑major 4×4 giving world→camera
         

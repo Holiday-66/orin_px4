@@ -47,11 +47,11 @@ class WaypointTraj(object):
             ms.Waypoint(  # Any higher-order derivatives
                 time=self.flighttime,
                 position=np.array([self.target_x, self.target_y, h0]),
-                velocity=np.array([0.0, 0.0, -0.10])
+                velocity=np.array([0.0, 0.0, 0.0])
             ),
             ms.Waypoint(
                 time=self.flighttime + 3.0,
-                position=np.array([self.target_x, self.target_y, 0.3]),
+                position=np.array([self.target_x, self.target_y, h0-0.1]),
                 velocity=np.array([0.0, 0.0, 0.0])
             ),
         ]

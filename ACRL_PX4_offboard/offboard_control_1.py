@@ -76,15 +76,34 @@ class OffboardControl(Node):
         self.state = "IDLE"
         self.locations = [
             np.array([0.0, 0.0, -0.7]),  # pre-takeoff location
-            np.array([0.0, 0.0, -1.5]),  # Take-off location, assume it's "home"
-            np.array([1.0, -1.0, -1.5]),  # Pick up location
-            # np.array([1.0, -1.0, -0.75]),  # Pick up
-            # np.array([1.0, -1.0, -1.5]),  
-            np.array([1.0, 0.0, -1.5]),
-            np.array([1.0, 1.0, -1.5]),  # Drop off location
-            # np.array([1.0, 1.0, -0.8]),  # Drop off
-            # np.array([1.0, 1.0, -1.5]),
-            np.array([0.0, 0.0, -1.5])    # Return to home location
+            np.array([0.0, 0.0, -1.6]),  # Take-off location, assume it's "home"
+            np.array([0.05, 0.0, -1.59]),  # Take-off location, assume it's "home"
+            np.array([0.0, 0.0, -1.58]),  # Take-off location, assume it's "home"
+            np.array([0.0, 0.05, -1.57]),  # Take-off location, assume it's "home"
+            np.array([0.0, 0.0, -1.56]),  # Take-off location, assume it's "home"
+            np.array([0.0, 0.0, -1.55]),  # Take-off location, assume it's "home"
+            np.array([0.05, 0.0, -1.54]),  # Take-off location, assume it's "home"
+            np.array([0.0, 0.05, -1.53]),  # Take-off location, assume it's "home"
+            np.array([0.0, 0.0, -1.53]),  # Take-off location, assume it's "home"
+            np.array([0.05, -0.1, -1.53]),  # Pick up location
+            np.array([0.05, -0.1, -1.53]),  # Pick up location
+            np.array([0.1, -0.1, -1.52]),  # Pick up location
+            np.array([0.1, -0.1, -1.52]),  # Pick up location
+            np.array([0.1, -0.15, -1.52]),  # Pick up location
+            np.array([0.1, -0.1, -1.5]),  # Pick up location
+            np.array([0.15, -0.1, -0.75]),  # Pick up
+            np.array([0.1, -0.1, -0.75]),  # Pick up
+            np.array([0.1, -0.15, -0.75]),  # Pick up
+            np.array([0.1, -0.1, -0.75]),  # Pick up
+            np.array([0.15, -0.125, -0.75]),  # Pick up
+            np.array([0.1, -0.1, -0.75]),  # Pick up
+            np.array([0.15, -0.1, -0.75]),  # Pick up
+            np.array([0.1, -0.1, -0.75]),  
+            np.array([0.1, 0.0, -0.5]),
+            np.array([0.1, 0.1, -0.5]),  # Drop off location
+            # np.array([0.1, 0.1, -0.8]),  # Drop off
+            np.array([0.0, 0.1, -0.5]),
+            np.array([0.0, 0.0, -0.5])    # Return to home location
         ]
 
         
@@ -308,7 +327,7 @@ class OffboardControl(Node):
             if (self.offboard_setpoint_counter > (15 + 100*(self.location_index+1))) and (self.offboard_setpoint_counter < (15 + 100*(self.location_index+2))):
                 if self.location_index < len(self.locations):
                     # send to the first waypoint after 100 steps, 2s
-                    #self.move_to_position(self.locations[self.location_index]) 
+                    self.move_to_position(self.locations[self.location_index]) 
                     #self.move_gripper(0)
                     print (" ")
 
@@ -324,7 +343,7 @@ class OffboardControl(Node):
                 self.get_logger().info('Completed all waypoints.')
                 self.publish_vehicle_command(
                 VehicleCommand.VEHICLE_CMD_DO_SET_ACTUATOR, param1 = 1.0) # release for ROSE
-                #self.land()
+                self.land()
                 #self.move_gripper(1)
                 time.sleep(2)
                 self.disarm()

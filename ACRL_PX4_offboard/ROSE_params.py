@@ -17,7 +17,7 @@ quad_params = {
     # Inertial properties
     #'mass': 1.428,          # without gripper kg [+]
     #'mass': 1.97,            # with ROSE gripper and batteries kg [+]
-    'mass': 1.873,            # with Soft_blue_and_red gripper and batteries kg [+]
+    'mass': 2.027,            # with Soft_blue_and_red gripper and batteries kg [+]
     'Ixx':  0.002354405654,     # kg*m^2 [+]
     'Iyy':  0.002629495468,     # kg*m^2 [+]
     'Izz':  0.003186782158,     # kg*m^2
@@ -26,25 +26,25 @@ quad_params = {
     'Ixz':  0.0,        # kg*m^2
 
     # geometric controller parameters
-    'kpx': np.array([8,14,4]), # P gains for translational control
-    'kdx': np.array([0.6,1.0,2.5]), # D gains for translational control
-    'kp_att': np.array([5,4,6]), # P gains for rotational control
-    'kd_att': np.array([0.1,0.15,1]), # D gains for rotational control
+    'kpx': np.array([11.0,11.0,10.0]), # P gains for translational control
+    'kdx': np.array([0.6,0.6,3.0]), # D gains for translational control
+    'kp_att': np.array([5.0,5.0,4.5]), # P gains for rotational control
+    'kd_att': np.array([0.08,0.06,0.5]), # D gains for rotational control
 
     # sampling time
     'dt': 0.01, # 100 Hz
 
     # maximum thrust
-    'thrust_max': 46.648, # quad_params['mass']*9.8/ [thrust ratio for the SITL drone to hover, readable from PX4 log]
+    'thrust_max': 52.27526, # quad_params['mass']*9.8/ [thrust ratio for the SITL drone to hover, readable from PX4 log]
 
 
     # Geometric properties, all vectors are relative to the center of mass.
     'num_rotors': 4,                        # for looping over each actuator
     'rotor_pos': {  
-                    'r1': np.array([ 0.175/2, 0.131/2, 0]),    # Location of Rotor 1, meters [+]
-                    'r2': np.array([-0.175/2,-0.131/2, 0]),    # Location of Rotor 2, meters [+]
-                    'r3': np.array([-0.175/2, 0.131/2, 0]),    # Location of Rotor 3, meters [+]
-                    'r4': np.array([ 0.175/2,-0.131/2, 0]),    # Location of Rotor 4, meters [+]
+                    'r1': np.array([ 0.175, 0.131, 0]),    # Location of Rotor 1, meters [+]
+                    'r2': np.array([-0.175,-0.131, 0]),    # Location of Rotor 2, meters [+]
+                    'r3': np.array([-0.175, 0.131, 0]),    # Location of Rotor 3, meters [+]
+                    'r4': np.array([ 0.175,-0.131, 0]),    # Location of Rotor 4, meters [+]
                  },
 
     'rotor_directions': np.array([1,1,-1,-1]),  # This dictates the direction of the torque for each motor. correct one.
