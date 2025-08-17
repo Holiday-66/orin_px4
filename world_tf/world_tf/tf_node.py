@@ -31,17 +31,27 @@ class TFNode(Node):
         # ③ TF2 buffer & listener used for look‑ups
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.try_time = 10 #s
+
+        self.start_time = self.get_clock().now()
 
         # Timer fires at 10 Hz
-        self.timer = self.create_timer(0.1, self._tick)
+        self.timer = self.create_timer(0.05, self._tick)
 
     # ------------------------------------------------------------
     # Periodic callback
     # ------------------------------------------------------------
     def _tick(self) -> None:
-        tf = self.tf_buffer.lookup_transform('world', 'object',
-                                        rclpy.time.Time(),
-                                        Duration(seconds=0.1))
+        try:
+            tf = self.tf_buffer.lookup_transform('world', 'object',
+                                            rclpy.time.Time(),
+                                            Duration(seconds=0.05))
+        except TransformException as e:
+            self.get_logger().warn(f"Transform lookup failed: {e}, skipping this tick")
+            if (self.get_clock().now() - self.start_time) > Duration(seconds=self.try_time):
+                self.get_logger().error("Transform lookup failed after 10 seconds, giving up")
+                raise KeyboardInterrupt
+            return
         
         pose_msg = PoseStamped()
         pose_msg.header.stamp = tf.header.stamp        # keep the original time stamp
