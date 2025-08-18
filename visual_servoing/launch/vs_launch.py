@@ -9,7 +9,7 @@ def generate_launch_description():
     # 1) declare your string argument (default = "standard")
     declare_arg = DeclareLaunchArgument(
         'template_path',
-        default_value="/home/cv_ws/src/visual_servoing/visual_servoing/circle.png",
+        default_value="/home/cv_ws/src/visual_servoing/visual_servoing/line.png",
         description='Template Path'
     )
 

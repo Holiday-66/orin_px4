@@ -22,9 +22,9 @@ VIS_SCALE = 0.5  # for visualization
 gst_pipeline = (
     f"nvarguscamerasrc sensor_id={SENSOR_ID} "
     # --- manual exposure settings ---
-    # "aelock=1 "
-    # 'exposuretimerange="32000000 32000000" '  # min 13000, max 683709000 in ns
-    # 'gainrange="8 10.625" '                 # gain range 1.0 - 10.625
+    "aelock=1 "
+    'exposuretimerange="32000000 32000000" '  # min 13000, max 683709000 in ns
+    'gainrange="8 10.625" '                 # gain range 1.0 - 10.625
     # ----------------------------------
     "! video/x-raw(memory:NVMM),"
     f"width=(int){OUT_W}, height=(int){OUT_H},"

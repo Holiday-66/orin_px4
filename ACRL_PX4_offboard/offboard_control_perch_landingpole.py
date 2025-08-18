@@ -73,6 +73,10 @@ class OffboardControl(Node):
             history=HistoryPolicy.KEEP_LAST,
             depth=1
         )
+        msg = wait_for_message(PoseStamped, self, '/obj_pose', 5.0)
+        if msg is None:
+            self.get_logger().error("Failed to receive object pose message.")
+            sys.exit(1)
 
         # Create publishers
         self.offboard_control_mode_publisher = self.create_publisher(
@@ -151,10 +155,10 @@ class OffboardControl(Node):
         
         
 
-        msg = wait_for_message(PoseStamped, self, '/obj_pose', 5.0)
-        if msg is None:
-            self.get_logger().error("Failed to receive object pose message.")
-            sys.exit(1)
+        # msg = wait_for_message(PoseStamped, self, '/obj_pose', 5.0)
+        # if msg is None:
+        #     self.get_logger().error("Failed to receive object pose message.")
+        #     sys.exit(1)
         obj_pose = msg.pose.position
 
         print(f"initial position (ENU) is= {obj_pose}")
