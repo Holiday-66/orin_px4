@@ -24,7 +24,7 @@ gst_pipeline = (
     # --- manual exposure settings ---
     "aelock=1 "
     'exposuretimerange="32000000 32000000" '  # min 13000, max 683709000 in ns
-    'gainrange="8 10.625" '                 # gain range 1.0 - 10.625
+    'gainrange="4 6" '                 # gain range 1.0 - 10.625
     # ----------------------------------
     "! video/x-raw(memory:NVMM),"
     f"width=(int){OUT_W}, height=(int){OUT_H},"
@@ -38,7 +38,7 @@ MIN_R, MIN_AREA         = 20, 500
 SCORE_THR, FILL_THR     = 0.06, 0.5
 W_SHAPE, W_CENTER, W_PRED, W_RAD = 1.0, 0.8, 1.5, 1.0
 F_PX         = 1068.645      # calibrated focal length in px
-R_REAL_CM    = (70/2) / 1000
+R_REAL_CM    = (60/2) / 1000
 diag    = math.hypot(OUT_W, OUT_H)
 
 def template_contour(path: str):
@@ -70,7 +70,7 @@ class VS_node(Node):
         # declare and read debug parameter
         self.declare_parameter('debug', 0)
         self.declare_parameter('mode', 0)
-        self.declare_parameter('template_path', "/home/cv_ws/src/visual_servoing/visual_servoing/square.png")
+        self.declare_parameter('template_path', "/home/cv_ws/src/visual_servoing/visual_servoing/circle.png")
         self.debug = self.get_parameter('debug').value
         self.mode = self.get_parameter('mode').value
         self.template_path = self.get_parameter('template_path').value

@@ -23,7 +23,8 @@ setup(
     # tests_require=['pytest'],
     entry_points={
         'console_scripts': [
-            'VS_node = visual_servoing.VS_node:main'
+            'VS_node = visual_servoing.VS_node:main',
+            'VS_stop_sign = visual_servoing.VS_stop_sign:main',
         ],
     },
 )

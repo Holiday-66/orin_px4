@@ -52,6 +52,31 @@ class OffboardControl(Node):
     def __init__(self) -> None:
         super().__init__('offboard_control_stop_sign')
 
+        # -------------- 感知：两次前视位姿 --------------
+        # 你可以把话题名改成你实际管线输出的名字；若没有，可先用同一个 /obj_pose 做占位
+        pose_conn_msg = wait_for_message(PoseStamped, self, '/obj_pose', 5.0)
+        if pose_conn_msg is None:
+            self.get_logger().error("Failed to receive connector pose; exiting.")
+            sys.exit(1)
+        self.pose_conn = pose_conn_msg.pose.position  # ENU 坐标假设
+
+        self.get_logger().info(f"Connector target ENU=({self.pose_conn.x:.2f},{self.pose_conn.y:.2f})")
+
+        print("\nPress ENTER to start get stop sign pose...")
+        input()
+
+        pose_sign_msg = wait_for_message(PoseStamped, self, '/obj_pose', 5.0)
+        if pose_sign_msg is None:
+            self.get_logger().error("Failed to receive stop sign pose; exiting.")
+            sys.exit(1)
+        self.pose_sign = pose_sign_msg.pose.position  # ENU 坐标假设
+
+        self.get_logger().info(f"Connector target ENU=({self.pose_conn.x:.2f},{self.pose_conn.y:.2f}) | "
+                               f"StopSign target ENU=({self.pose_sign.x:.2f},{self.pose_sign.y:.2f})")
+        
+        print("\nPress ENTER to start control init...")
+        input()
+
         # -------------- QoS --------------
         qos_profile = QoSProfile(
             reliability=ReliabilityPolicy.BEST_EFFORT,
@@ -86,7 +111,7 @@ class OffboardControl(Node):
 
         # 两路下视 IBVS 误差（dx,dy,dz），分别用于 connector / stop sign
         self.servo_conn_sub = self.create_subscription(
-            Vector3, '/center_offset_conn', self.servo_conn_callback, 10)
+            Vector3, '/center_offset', self.servo_conn_callback, 10)
         self.servo_sign_sub = self.create_subscription(
             Vector3, '/center_offset_sign', self.servo_sign_callback, 10)
 
@@ -120,12 +145,12 @@ class OffboardControl(Node):
         self.last_servo_cmd = self.get_clock().now()
         self.servo_cfg = {
             "conn": {
-                "k_xy": 0.6, "step_xy": 0.02, "descent_rate": 0.010,
-                "xy_tol": 0.02, "dropout": 0.15, "align_frames": 5,
+                "k_xy": 0.6, "step_xy": 0.05, "descent_rate": 0.01,
+                "xy_tol": 0.02, "dropout": 0.15, "align_frames": 1,
                 "landing_alt": -0.20  # 接近连接器高度时的下限（示例）
             },
             "sign": {
-                "k_xy": 0.6, "step_xy": 0.03, "descent_rate": 0.015,
+                "k_xy": 0.6, "step_xy": 0.05, "descent_rate": 0.01,
                 "xy_tol": 0.02, "dropout": 0.15, "align_frames": 5,
                 "landing_alt": -0.15  # stop sign 顶部附近高度（示例）
             }
@@ -141,20 +166,6 @@ class OffboardControl(Node):
         self.prev_sp.jerk = [0.0, 0.0, 0.0]
         self.prev_sp.yaw       = 0.0
         self.prev_sp.yawspeed  = 0.0
-
-        # -------------- 感知：两次前视位姿 --------------
-        # 你可以把话题名改成你实际管线输出的名字；若没有，可先用同一个 /obj_pose 做占位
-        pose_conn_msg = wait_for_message(PoseStamped, self, '/connector_pose', 5.0)
-        if pose_conn_msg is None:
-            self.get_logger().error("Failed to receive /connector_pose; exiting.")
-            sys.exit(1)
-        self.pose_conn = pose_conn_msg.pose.position  # ENU 坐标假设
-
-        pose_sign_msg = wait_for_message(PoseStamped, self, '/stopsign_pose', 5.0)
-        if pose_sign_msg is None:
-            self.get_logger().error("Failed to receive /stopsign_pose; exiting.")
-            sys.exit(1)
-        self.pose_sign = pose_sign_msg.pose.position  # ENU 坐标假设
 
         # -------------- 生成两段轨迹 --------------
         # 按你的 WaypointTraj 接口生成，h0 是进入几何阶段的“目标高度”
@@ -259,10 +270,28 @@ class OffboardControl(Node):
         msg.timestamp = int(self.get_clock().now().nanoseconds/1000)
         self.vehicle_command_publisher.publish(msg)
 
-    def arm(self): self.publish_vehicle_command(VehicleCommand.VEHICLE_CMD_COMPONENT_ARM_DISARM, param1=1.0)
-    def disarm(self): self.publish_vehicle_command(VehicleCommand.VEHICLE_CMD_COMPONENT_ARM_DISARM, param1=0.0)
-    def engage_offboard_mode(self): self.publish_vehicle_command(VehicleCommand.VEHICLE_CMD_DO_SET_MODE, param1=1.0, param2=6.0)
-    def land(self): self.publish_vehicle_command(VehicleCommand.VEHICLE_CMD_NAV_LAND)
+    def arm(self):
+        """Send an arm command to the vehicle."""
+        self.publish_vehicle_command(
+            VehicleCommand.VEHICLE_CMD_COMPONENT_ARM_DISARM, param1=1.0)
+        self.get_logger().info('Arm command sent')
+
+    def disarm(self):
+        """Send a disarm command to the vehicle."""
+        self.publish_vehicle_command(
+            VehicleCommand.VEHICLE_CMD_COMPONENT_ARM_DISARM, param1=0.0)
+        self.get_logger().info('Disarm command sent')
+
+    def engage_offboard_mode(self):
+        """Switch to offboard mode."""
+        self.publish_vehicle_command(
+            VehicleCommand.VEHICLE_CMD_DO_SET_MODE, param1=1.0, param2=6.0)
+        self.get_logger().info("Switching to offboard mode")
+
+    def land(self):
+        """Switch to land mode."""
+        self.publish_vehicle_command(VehicleCommand.VEHICLE_CMD_NAV_LAND)
+        self.get_logger().info("Switching to land mode")
 
     def move_gripper(self, target_position):
         # ROSE: close=1.0, open=-1.0
@@ -417,20 +446,23 @@ class OffboardControl(Node):
 
         # ========= BOOT =========
         if self.fly_state == "BOOT":
+            if not hasattr(self, "boot_frames"):
+                self.boot_frames = 0
             sp = TrajectorySetpoint()
             sp.timestamp = int(self.get_clock().now().nanoseconds / 1e3)
             sp.position = [ self.initial_waypoint[0], -self.initial_waypoint[1], -self.initial_waypoint[2] ]
             sp.yaw = 0.0
             self.trajectory_setpoint_publisher.publish(sp)
             self.boot_frames += 1
+            offboard_bool = self.vehicle_status.nav_state == VehicleStatus.NAVIGATION_STATE_OFFBOARD
+            arm_bool = self.vehicle_status.arming_state == VehicleStatus.ARMING_STATE_ARMED
 
-            if self.boot_frames == 1:
-                # 起始：张开夹爪更安全
-                self.move_gripper(-1.0)
-            if self.boot_frames == 10:
+            if self.boot_frames >= 10 and not offboard_bool:
                 self.engage_offboard_mode()
-            elif self.boot_frames == 12:
+            elif self.boot_frames >= 15 and offboard_bool and not arm_bool:
                 self.arm()
+    
+            if offboard_bool and arm_bool:
                 self.fly_state = "MOVE_TO_INITIAL"
                 self.get_logger().info(">>> BOOT 完成，进入 MOVE_TO_INITIAL")
             return
@@ -488,9 +520,23 @@ class OffboardControl(Node):
                 self.publish_offboard_control_heartbeat_signal(pos=False, vel=False, body_rate=True)
                 time.sleep(5)
                 self.publish_offboard_control_heartbeat_signal(pos=False, vel=False, body_rate=True)
-                self.engage_offboard_mode()
-                self.start_transit('SIGN')
+                # self.engage_offboard_mode()
+                # self.start_transit('SIGN')
+                self.fly_state == "SERVO_CONN2"
             return
+
+        if self.fly_state == "SERVO_CONN2":
+            offboard_bool = self.vehicle_status.nav_state == VehicleStatus.NAVIGATION_STATE_OFFBOARD
+            arm_bool = self.vehicle_status.arming_state == VehicleStatus.ARMING_STATE_ARMED
+            
+            if not offboard_bool:
+                self.engage_offboard_mode()
+            elif offboard_bool and not arm_bool:
+                self.arm()
+    
+            if offboard_bool and arm_bool:
+                self.start_transit('SIGN')
+                self.get_logger().info(">>> switch 完成，进入 TRANSIT_SIGN")
 
         # ========= TRANSIT_SIGN =========
         if self.fly_state == "TRANSIT_SIGN":

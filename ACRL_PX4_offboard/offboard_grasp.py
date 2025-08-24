@@ -17,13 +17,11 @@ from quadrotor_geoCtrl import QuadGeoCtrl # geometric control
 
 from Traj.circular_traj  import CircularTraj
 from Traj.throw_traj import ThrowTraj
-# from Traj.throw_traj_outdoor import ThrowTrajOutdoor
-from Traj.throw_traj_outdoor_A1 import ThrowTrajOutdoor
-# from Traj.hover import WaypointTraj
+# from Traj.waypoint_traj import WaypointTraj
+from Traj.grasp_traj import WaypointTraj
 # from Traj.hover_traj  import HoverTraj
 # from Traj.polynomial_traj import Polynomial 
 # from Traj.speed_traj import ConstantSpeed
-from Traj.waypoint_traj_cable import WaypointTraj # waypoint trajectory
 
 import traceback # for debugging
 
@@ -40,9 +38,6 @@ class OffboardControl(Node):
             history=HistoryPolicy.KEEP_LAST,
             depth=1
         )
-
-        self.receive_init_h = False
-        self.init_h = 0.0
 
         # Create publishers
         self.offboard_control_mode_publisher = self.create_publisher(
@@ -69,6 +64,8 @@ class OffboardControl(Node):
         self.vehicle_local_position = VehicleLocalPosition()
         self.vehicle_status = VehicleStatus()
         self.mission_accomplished = False # turn to True after the trajectory finishes tracking 
+        # self.hover_triggered = False  # 悬停触发
+        self.landing_altitude = 0.35    # 着陆高度阈值
 
         # Defining the OPC problem and the ref. trajecctory
         self.get_logger().info("Initializing geoemtric controller...")
@@ -78,25 +75,29 @@ class OffboardControl(Node):
         self.control_frequency = quad_params['dt'] # geometric control, with body_rates interface
 
         # set the throw relevant parameters
-        # self.h0=2.5 - self.init_h # height, with controller handling ball offset
-        self.h0=10 - self.init_h # height
-        self.vy0=0
-        self.vx0=4
+        self.h0=1.5 # height, with controller handling ball offset
+        # self.h0=1.65 # height with offset
+        self.vy0=1
+        self.vx0=1
         self.T0 = (self.vy0 + np.sqrt(self.vy0**2 + 2 * 9.8 * self.h0))/9.8
-        self.target_offset = 10      
-        self.trajectory = WaypointTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0, target_x=self.target_offset)
 
-        # newly added for triggering the throw action
-        # self.throwTimeBegin = self.trajectory.start_throw_time
-        # self.throwTimeEnd = self.trajectory.start_hover2_time
-
-        # set current home postion (south quad well lid)
-        self.latitude = np.float32(401036296.0 / 1e7)
-        self.longitude = np.float32(-882271632.0 / 1e7)
-        self.altitude = np.float32(227.974) #in meter
+        self.target_offset = 1
+    
+        # throw maneuver configuration
+        # self.trajectory = ThrowTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0, target_x=self.target_offset)
         
         # circular trajectory configuration
         # self.trajectory = CircularTraj(radius=1,freq=0.2)
+        # self.trajectory = WaypointTraj(
+        #     waypoints=[
+        #     [0, 0, 0.2],    # 起飞点
+        #     [1.0, 1.0, 1.0],    # 目标位置
+        #     [1.0, 1.0, 2.0]     # 悬停点
+        # ],
+        #     max_speed=1.0,
+        #     hover_duration=5.0
+        # )
+        self.trajectory = WaypointTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0, target_x=self.target_offset,target_y=-self.target_offset)
 
         # initialize the geometric controller
         self.controller = QuadGeoCtrl(quad_params, logging=True, L1thrust=True, offset=[0,0,-0.15])
@@ -125,11 +126,6 @@ class OffboardControl(Node):
     def vehicle_odometry_callback(self, vehicle_odometry):
         """Callback function for vehicle_odometry topic subscriber."""
         self.vehicle_odometry = vehicle_odometry
-
-        if not self.receive_init_h:
-            self.init_h = vehicle_odometry.position[2]
-            self.receive_init_h = True
-            self.get_logger().info(f"Initial height set to {self.init_h} m")
         # NED to ENU (not standard conversion, note y-axis)
         self.state[0] = vehicle_odometry.position[0]
         self.state[1] = -vehicle_odometry.position[1]
@@ -202,17 +198,6 @@ class OffboardControl(Node):
         msg.timestamp = int(self.get_clock().now().nanoseconds/1000)
         self.offboard_control_mode_publisher.publish(msg)
     
-    def gps_sethome(self):
-        command = VehicleCommand()
-        # command.timestamp = int(self.get_clock().now().to_msg().sec * 1e9)
-        command.command = VehicleCommand.VEHICLE_CMD_DO_SET_HOME
-        command.param1 = 0.0
-        command.param5 = float(self.latitude)
-        command.param6 = float(self.longitude)
-        command.param7 = float(self.altitude)
-        print(f"GPS set home : latitude = {command.param5}, longitude = {command.param6}, altitude = {command.param7}")
-        self.vehicle_command_publisher.publish(command)
-    
     def get_initiliazation_pos(self):
         ref = self.initialReferencePosition.reshape(3,)
         print(ref)
@@ -239,7 +224,6 @@ class OffboardControl(Node):
             # NOTE: Publish pos after converting to NED (Sheng, not sure why the term in the middle is flipped too)
             msg.position = [self.initial_waypoint[0], -self.initial_waypoint[1], -self.initial_waypoint[2]]
             msg.yaw = 0.0
-            self.gps_sethome()
             msg.timestamp = int(self.get_clock().now().nanoseconds/1000)
             self.trajectory_setpoint_publisher.publish(msg)
             self.reached_initial_waypoint = False
@@ -296,7 +280,6 @@ class OffboardControl(Node):
         else:
             self.get_logger().info("Reached the end of the trajectory. Landing the vehicle...")
             self.mission_accomplished = True
-            self.gps_sethome()
         
         return self.t # export the current time
 
@@ -330,63 +313,50 @@ class OffboardControl(Node):
       
 
     def timer_callback(self) -> None:
-        """Callback function for the timer."""
-        # keep sending the heart beat signal
+        # Phase 1: 基础准备
         if self.offboard_setpoint_counter < 141:
             self.publish_offboard_control_heartbeat_signal(pos=True, vel=False, body_rate=False)
 
-        # GPS set home
-        if self.offboard_setpoint_counter >= 0.0 and self.offboard_setpoint_counter <= 20:
-            self.gps_sethome()
-            
-        # engage offboard mode
-        if self.offboard_setpoint_counter >= 20 and self.offboard_setpoint_counter <= 30:
-           # if self.vehicle_status.nav_state != VehicleStatus.NAVIGATION_STATE_OFFBOARD:
+        # Phase 2: 模式切换
+        if 20 <= self.offboard_setpoint_counter <= 30:
             self.engage_offboard_mode()
-               # self.offboard_setpoint_counter = 29 # latch the counter unless the offboard mode is engaged
-            #else:
-                #self.offboard_setpoint_counter = 30 
             self.publish_offboard_control_heartbeat_signal(pos=True, vel=False, body_rate=False)
 
-        # send arm command
-        if self.offboard_setpoint_counter > 30 and self.offboard_setpoint_counter <= 40:
-            if self.vehicle_status.arming_state != VehicleStatus.ARMING_STATE_ARMED:
-                self.arm()
-                self.offboard_setpoint_counter = 39 # latch the counter unless the vehicle is armed
-            else:
-                self.offboard_setpoint_counter = 40
+        # Phase 3: 解锁
+        if 30 < self.offboard_setpoint_counter <= 40:
+            self.arm()
             self.publish_offboard_control_heartbeat_signal(pos=True, vel=False, body_rate=False)
 
-        # send the grasp command before taking off
-        if self.offboard_setpoint_counter > 40 and self.offboard_setpoint_counter <= 140:
-            self.move_gripper(-1.0) # grasp
+        # Phase 4: 抓取器控制
+        if 40 < self.offboard_setpoint_counter <= 140:
+            # self.move_gripper(-1.0)  # 关闭抓取器
             self.publish_offboard_control_heartbeat_signal(pos=True, vel=False, body_rate=False)
 
-
-        # use strict time control
-        if self.offboard_setpoint_counter >140 and self.vehicle_status.nav_state == VehicleStatus.NAVIGATION_STATE_OFFBOARD:
+        # Phase 5: 轨迹跟踪
+        if self.offboard_setpoint_counter > 140 and \
+           self.vehicle_status.nav_state == VehicleStatus.NAVIGATION_STATE_OFFBOARD:
+            
             if self.reached_initial_waypoint:
-                # self.publish_ref_setpoint(level='vel', mpc=True, ind=10, verbose=True)
                 t_now = self.geometric_tracking_control()
-
-                # check time to see if it's time to throw (caution: throw time hard coded)
-                if t_now > 56.313  and t_now <= 57.333:
-                    self.move_gripper(1.0) # throw
-                    self.get_logger().info("Throw action triggered ...")
-
+                
+                # 在悬停阶段打开抓取器
+                # if self.trajectory.t_moving < t_now <= self.trajectory.t_final:
+                #     self.move_gripper(1.0)
             else:
                 self.move_to_initial_waypoint()
-                if self.offboard_setpoint_counter==141:
-                    # one-time display
+                if self.offboard_setpoint_counter == 141:
                     self.get_logger().info("Moving to initial waypoint ...")
 
-        # clean up after the mission is accomplished
-        if self.mission_accomplished == True:
-            self.get_logger().info("Reached the end of the trajectory. Landing the vehicle...")
-            # landing will take the vehicle back to the origin
+        # Phase 6: 着陆处理
+        if self.mission_accomplished:
+            self.get_logger().info("Reached final waypoint. Landing...")
             self.land()
-            print('Please disarm manually')
-            exit(0)
+            # 根据实际高度判断着陆完成
+            if self.vehicle_local_position.z < self.landing_altitude:
+                # self.move_gripper(-1.0)
+                print('Gripper Locked')
+                print('Disarm manually when safe')
+                exit(0)
 
         self.offboard_setpoint_counter += 1
 
