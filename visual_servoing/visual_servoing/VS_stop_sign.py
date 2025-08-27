@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """
 VS_stop_sign: ROS2 Humble node for visual servoing on a stop-sign-like shape.
-- Initializes from a GStreamer camera pipeline (Jetson/IMX219 style).
-- One-time shape match on the first frame to freeze a circle ROI.
-- Per-frame: threshold black, fit a line with RANSAC inside the ROI,
-  compute the perpendicular vector from shape center to the line.
-- Publishes the perpendicular vector (dx, dy, |v|) and the line angle.
-- Optional OpenCV visualization windows (set visualize=False for headless).
 
-Minimal external deps: rclpy, opencv-python, numpy
-(Optional: cv_bridge NOT required; we don't publish images.)
+Changes in this version:
+- Assume the detected black line has a known physical length (KNOWN_LINE_LEN_CM).
+- Fit the line with RANSAC, then recover the *inlier segment endpoints*.
+- Compute the midpoint of that segment.
+- Publish the vector FROM the frame center TO the segment midpoint in centimeters.
+  (msg.x = dx_cm to the right, msg.y = dy_cm downward, msg.z = line angle [rad])
 """
 
 from __future__ import annotations
@@ -22,7 +20,6 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Vector3
-
 
 # ================== Config (edit to taste) ==================
 SENSOR_ID = 0
@@ -60,7 +57,16 @@ CENTER_CROP_XSHIFT = 100
 INIT_MAX_FRAMES = 50
 
 # Visualization flag
-VISUALIZE = 1
+VISUALIZE = 2
+
+# NEW: Known physical length of the black line (centimeters)
+KNOWN_LINE_LEN_CM = 5.0
+
+# --- Camera intrinsics (pixels) ---
+F_PX = 1068.645  # calibrated focal length in pixels
+# If you have the principal point from calibration, set them; otherwise None uses the (cropped) image center.
+CX_PX = None
+CY_PX = None
 # ===========================================================
 
 
@@ -171,44 +177,7 @@ def axis_from_hull_diameter(
     return (int(round(cx)), int(round(cy))), angle_deg, (p1, p2)
 
 
-def _clip_line_to_frame(x0: float, y0: float, vx: float, vy: float, w: int, h: int):
-    cs = []
-    if abs(vx) > 1e-9:
-        t = (0 - x0) / vx
-        x, y = x0 + t * vx, y0 + t * vy
-        if 0 <= y < h:
-            cs.append((int(round(x)), int(round(y))))
-        t = ((w - 1) - x0) / vx
-        x, y = x0 + t * vx, y0 + t * vy
-        if 0 <= y < h:
-            cs.append((int(round(x)), int(round(y))))
-    if abs(vy) > 1e-9:
-        t = (0 - y0) / vy
-        x, y = x0 + t * vx, y0 + t * vy
-        if 0 <= x < w:
-            cs.append((int(round(x)), int(round(y))))
-        t = ((h - 1) - y0) / vy
-        x, y = x0 + t * vx, y0 + t * vy
-        if 0 <= x < w:
-            cs.append((int(round(x)), int(round(y))))
-    if len(cs) < 2:
-        L = max(w, h)
-        p1 = (int(np.clip(x0 - vx * L, 0, w - 1)), int(np.clip(y0 - vy * L, 0, h - 1)))
-        p2 = (int(np.clip(x0 + vx * L, 0, w - 1)), int(np.clip(y0 + vy * L, 0, h - 1)))
-        return p1, p2
-    # pick furthest pair
-    best, pair = -1, (cs[0], cs[-1])
-    for i in range(len(cs)):
-        for j in range(i + 1, len(cs)):
-            dx = cs[i][0] - cs[j][0]
-            dy = cs[i][1] - cs[j][1]
-            d2 = dx * dx + dy * dy
-            if d2 > best:
-                best, pair = d2, (cs[i], cs[j])
-    return pair
-
-
-def fit_line_ransac(
+def fit_line_ransac_with_segment(
     mask: np.ndarray,
     max_iters: int = 150,
     dist_thr: float = 2.5,
@@ -216,6 +185,12 @@ def fit_line_ransac(
     min_inliers: int = 250,
     early_stop_inlier_ratio: float = 0.65,
 ):
+    """
+    Returns:
+      seg_p1, seg_p2: endpoints of the inlier *segment* (float, float)
+      raw_deg, raw_rad, acute_deg, acute_rad
+      inlier_count
+    """
     ys, xs = np.where(mask > 0)
     if xs.size < 2:
         return None
@@ -261,36 +236,24 @@ def fit_line_ransac(
     inliers = P[best_idx].reshape(-1, 1, 2)
     vx, vy, x0, y0 = cv2.fitLine(inliers, cv2.DIST_L2, 0, 0.01, 0.01)
     vx, vy, x0, y0 = float(vx), float(vy), float(x0), float(y0)
-    h, w = mask.shape[:2]
-    pt1, pt2 = _clip_line_to_frame(x0, y0, vx, vy, w, h)
+
+    # Unit direction
+    norm = math.hypot(vx, vy)
+    ux, uy = (vx / norm, vy / norm) if norm > 1e-6 else (1.0, 0.0)
+
+    # Project inlier points onto the line to recover *segment* endpoints
+    Qi = inliers[:, 0, :]  # (M, 2)
+    # t = dot(Q - p0, u)
+    t = (Qi[:, 0] - x0) * ux + (Qi[:, 1] - y0) * uy
+    tmin, tmax = float(np.min(t)), float(np.max(t))
+    seg_p1 = (x0 + tmin * ux, y0 + tmin * uy)
+    seg_p2 = (x0 + tmax * ux, y0 + tmax * uy)
 
     raw_deg = (math.degrees(math.atan2(vy, vx)) + 180.0) % 180.0
     raw_rad = math.radians(raw_deg)
     acute_deg = raw_deg if raw_deg <= 90.0 else 180.0 - raw_deg
     acute_rad = math.radians(acute_deg)
-    return pt1, pt2, raw_deg, raw_rad, acute_deg, acute_rad
-
-
-def perp_vector_from_point_to_line(
-    point: Tuple[int, int], pt1: Tuple[int, int], pt2: Tuple[int, int]
-):
-    """
-    From 'point' to the closest point on infinite line (pt1-pt2).
-    Returns: foot_point (int,int), vector (dx, dy as floats), magnitude (float)
-    """
-    px, py = float(point[0]), float(point[1])
-    x1, y1 = float(pt1[0]), float(pt1[1])
-    x2, y2 = float(pt2[0]), float(pt2[1])
-    vx, vy = x2 - x1, y2 - y1
-    denom = vx * vx + vy * vy
-    if denom < 1e-9:
-        return (int(round(x1)), int(round(y1))), (0.0, 0.0), 0.0
-    t = ((px - x1) * vx + (py - y1) * vy) / denom
-    qx = x1 + t * vx
-    qy = y1 + t * vy
-    dx, dy = (qx - px), (qy - py)  # vector FROM center TO line (perpendicular)
-    mag = math.hypot(dx, dy)
-    return (int(round(qx)), int(round(qy))), (dx, dy), mag
+    return seg_p1, seg_p2, raw_deg, raw_rad, acute_deg, acute_rad, best_cnt
 
 
 # ----------------- ROS2 Node -----------------
@@ -416,7 +379,7 @@ class VSStopSign(Node):
             inside_mask = cv2.bitwise_and(black_m, self.frozen_circle_mask)
             circle_outline = cv2.Canny(self.frozen_circle_mask, 50, 150)
 
-        fit = fit_line_ransac(
+        fit = fit_line_ransac_with_segment(
             inside_mask,
             max_iters=150,
             dist_thr=2.5,
@@ -425,43 +388,77 @@ class VSStopSign(Node):
             early_stop_inlier_ratio=0.65,
         )
 
-        # Draw shape axis (cyan) for reference
+        # Draw shape axis (cyan) for reference (optional)
         if self.shape_axis_pts is not None and VISUALIZE > 0:
             p1, p2 = self.shape_axis_pts
             cv2.line(overlay, p1, p2, (255, 255, 0), 2, cv2.LINE_AA)
-        if self.shape_center is not None and VISUALIZE > 0:
-            cv2.drawMarker(
-                overlay, self.shape_center, (255, 255, 0), cv2.MARKER_TILTED_CROSS, 16, 2
-            )
+        if VISUALIZE > 0:
+            # Frame center marker
+            frame_center = (int(w // 2), int(h // 2))
+            cv2.drawMarker(overlay, frame_center, (0, 255, 255), cv2.MARKER_CROSS, 16, 2)
 
-        # Compute & draw perpendicular vector from shape center to the line
-        vec_text = "⊥ vec: N/A"
-        if fit is not None and self.shape_center is not None:
-            pt1, pt2, line_raw_deg, _, _, _ = fit
-            if VISUALIZE > 0:
-                cv2.line(overlay, pt1, pt2, (0, 0, 255), 3, cv2.LINE_AA)  # detected line
+        text_line = "center→mid vec: N/A"
+        if fit is not None:
+            (sx1, sy1), (sx2, sy2), line_raw_deg, line_raw_rad, _, _, _ = fit
+            # segment endpoints (rounded for draw)
+            ep1 = (int(round(sx1)), int(round(sy1)))
+            ep2 = (int(round(sx2)), int(round(sy2)))
 
-            foot, (dx, dy), mag = perp_vector_from_point_to_line(
-                self.shape_center, pt1, pt2
-            )
+            # Midpoint of the black line segment
+            mid_x = 0.5 * (sx1 + sx2)
+            mid_y = 0.5 * (sy1 + sy2)
+            mid_pt = (int(round(mid_x)), int(round(mid_y)))
 
-            if line_raw_deg > 90.0:
-                line_raw_deg = 180.0 - line_raw_deg
-                line_raw_rad = np.deg2rad(line_raw_deg)
-            else:
-                line_raw_deg = -line_raw_deg
-                line_raw_rad = np.deg2rad(line_raw_deg)
+            # --- Segment length in pixels (s_px) ---
+            seg_len_px = math.hypot(sx2 - sx1, sy2 - sy1)
 
-            # publish results
-            msg = Vector3()
-            msg.x, msg.y, msg.z = float(dy), float(-dx), float(line_raw_rad)
-            self.vec_pub.publish(msg)
+            # --- Choose principal point (center) in current (possibly cropped) image coords ---
+            cx = CX_PX if CX_PX is not None else (w * 0.5)
+            cy = CY_PX if CY_PX is not None else (h * 0.5)
 
-            if VISUALIZE > 0:
-                cv2.arrowedLine(
-                    overlay, self.shape_center, foot, (255, 0, 255), 3, tipLength=0.15
+            # Vector FROM principal point to segment midpoint (pixels)
+            dx_px = (mid_x - cx)
+            dy_px = (mid_y - cy)
+
+            # --- Depth (cm) via pinhole model using known physical length ---
+            # Z = f_px * L_cm / s_px   (assumes the black line is fronto-parallel to camera)
+            if seg_len_px > 1e-6:
+                Z_cm = (F_PX * KNOWN_LINE_LEN_CM) / seg_len_px
+
+                # Convert pixel offsets to centimeters at depth Z
+                dx_cm = dx_px * (Z_cm / F_PX)
+                dy_cm = dy_px * (Z_cm / F_PX)
+                mag_cm = math.hypot(dx_cm, dy_cm)
+
+                # Publish (dx_cm, dy_cm, angle_rad) unchanged
+                msg = Vector3()
+                msg.x = float(dx_cm/100)    # to meters
+                msg.y = float(dy_cm/100)    # use -dy_cm if you want y-up world
+                msg.z = float(line_raw_rad) # keep angle in radians
+                self.vec_pub.publish(msg)
+
+                text_line = (
+                    f"center→mid: (dx={dx_cm:.2f} cm, dy={dy_cm:.2f} cm), "
+                    f"|v|={mag_cm:.2f} cm, Z≈{Z_cm:.1f} cm, θ={line_raw_deg:.1f}°"
                 )
-                vec_text = f"⊥ vec from center: (dx={dx:.1f}, dy={dy:.1f}), |v|={mag:.1f}px, θ={line_raw_deg:.1f}°"
+            else:
+                text_line = "center→mid: segment too short for metric scale"
+
+            if VISUALIZE > 0:
+                # Draw the detected inlier segment
+                cv2.line(overlay, ep1, ep2, (0, 0, 255), 3, cv2.LINE_AA)
+                # Draw midpoint
+                cv2.circle(overlay, mid_pt, 6, (0, 255, 0), -1, cv2.LINE_AA)
+                # Draw arrow from frame center to midpoint
+                cv2.arrowedLine(
+                    overlay,
+                    (int(round(cx)), int(round(cy))),
+                    mid_pt,
+                    (255, 0, 255),
+                    3,
+                    tipLength=0.15,
+                    line_type=cv2.LINE_AA,
+                )
 
         # Compose visualization
         if VISUALIZE > 0:
@@ -469,14 +466,11 @@ class VSStopSign(Node):
             if circle_outline is not None:
                 vis[circle_outline > 0] = (255, 255, 255)
             cv2.putText(
-                vis, vec_text, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2, cv2.LINE_AA
+                vis, text_line, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2, cv2.LINE_AA
             )
-
-            
 
             cv2.imshow("Overlay", cv2.resize(vis, None, fx=0.5, fy=0.5))
             if VISUALIZE > 1:
-                # Optional debug view
                 stacked = np.hstack(
                     [
                         cv2.cvtColor(
