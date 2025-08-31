@@ -29,6 +29,7 @@ def launch_setup(context, *args, **kwargs):
     # Your lookup table
     mesh_paths = {
         'connector': '/home/cv_ws/src/ros2_Jetpose/models/connector.obj',
+        'chazi':     '/home/cv_ws/src/ros2_Jetpose/models/chazi.obj',
         'base_1':      '/home/cv_ws/src/ros2_Jetpose/models/base_1.obj',
         'base_2':   '/home/cv_ws/src/ros2_Jetpose/models/base_2.obj',
         'stop_sign':   '/home/cv_ws/src/ros2_Jetpose/models/stop_sign/stop_sign.obj',

@@ -54,7 +54,7 @@ class OffboardControl(Node):
 
         # -------------- 感知：两次前视位姿 --------------
         # 你可以把话题名改成你实际管线输出的名字；若没有，可先用同一个 /obj_pose 做占位
-        pose_conn_msg = wait_for_message(PoseStamped, self, '/obj_pose', 5.0)
+        pose_conn_msg = wait_for_message(PoseStamped, self, '/obj_pose', 200.0)
         if pose_conn_msg is None:
             self.get_logger().error("Failed to receive connector pose; exiting.")
             sys.exit(1)
@@ -65,7 +65,7 @@ class OffboardControl(Node):
         print("\nPress ENTER to start get stop sign pose...")
         input()
 
-        pose_sign_msg = wait_for_message(PoseStamped, self, '/obj_pose', 5.0)
+        pose_sign_msg = wait_for_message(PoseStamped, self, '/obj_pose', 200.0)
         if pose_sign_msg is None:
             self.get_logger().error("Failed to receive stop sign pose; exiting.")
             sys.exit(1)
@@ -113,7 +113,7 @@ class OffboardControl(Node):
         self.servo_conn_sub = self.create_subscription(
             Vector3, '/center_offset', self.servo_conn_callback, 10)
         self.servo_sign_sub = self.create_subscription(
-            Vector3, '/center_offset_sign', self.servo_sign_callback, 10)
+            Vector3, '/vs_stop_sign', self.servo_sign_callback, 10)
 
         # -------------- State / Params --------------
         self.vehicle_local_position = VehicleLocalPosition()
@@ -136,7 +136,8 @@ class OffboardControl(Node):
         # 伺服缓存（两路）
         self.servo_err_conn = np.zeros(3)
         self.servo_ts_conn = self.get_clock().now()
-        self.servo_err_sign = np.zeros(3)
+        self.servo_err_sign = np.zeros(2)
+        self.servo_yaw = 0.0
         self.servo_ts_sign = self.get_clock().now()
         self.active_servo_source = None  # "conn" or "sign"
 
@@ -146,13 +147,13 @@ class OffboardControl(Node):
         self.servo_cfg = {
             "conn": {
                 "k_xy": 0.6, "step_xy": 0.05, "descent_rate": 0.01,
-                "xy_tol": 0.02, "dropout": 0.15, "align_frames": 1,
+                "xy_tol": 0.03, "dropout": 0.15, "align_frames": 1,
                 "landing_alt": -0.20  # 接近连接器高度时的下限（示例）
             },
             "sign": {
-                "k_xy": 0.6, "step_xy": 0.05, "descent_rate": 0.01,
-                "xy_tol": 0.02, "dropout": 0.15, "align_frames": 5,
-                "landing_alt": -0.15  # stop sign 顶部附近高度（示例）
+                "k_xy": 0.6, "step_xy": 0.075, "descent_rate": 0.01,
+                "xy_tol": 0.03, "dropout": 0.15, "align_frames": 5,
+                "landing_alt": -0.15, "yaw_tol": np.deg2rad(10.0), "step_yaw": np.deg2rad(5.0)  # stop sign 顶部附近高度（示例）
             }
         }
         self.align_count = 0  # 连续对准计数
@@ -169,7 +170,7 @@ class OffboardControl(Node):
 
         # -------------- 生成两段轨迹 --------------
         # 按你的 WaypointTraj 接口生成，h0 是进入几何阶段的“目标高度”
-        self.h0_conn = 1.50
+        self.h0_conn = 1.10
         self.h0_sign = 1.50
         self.vx0 = 1.0
         self.vy0 = 1.0
@@ -178,10 +179,10 @@ class OffboardControl(Node):
             h0=self.h0_conn, vy0=self.vy0, vx0=self.vx0,
             target_x=self.pose_conn.x, target_y=self.pose_conn.y
         )
-        self.traj_sign = WaypointTraj(
-            h0=self.h0_sign, vy0=self.vy0, vx0=self.vx0,
-            target_x=self.pose_sign.x, target_y=self.pose_sign.y
-        )
+        # self.traj_sign = WaypointTraj(
+        #     h0=self.h0_sign, vy0=self.vy0, vx0=self.vx0,
+        #     target_x=self.pose_sign.x, target_y=self.pose_sign.y
+        # )
 
         # 初始航点用于进入 OFFBOARD 及 MOVE_TO_INITIAL
         init_state = self.traj_conn.update(0.0)
@@ -211,15 +212,22 @@ class OffboardControl(Node):
 
     def servo_conn_callback(self, msg: Vector3):
         if msg is None:
+            self.get_logger().warn("Received None message in servo_conn_callback")
             return
         self.servo_err_conn[:] = [msg.x, msg.y, msg.z]
         self.servo_ts_conn = self.get_clock().now()
 
     def servo_sign_callback(self, msg: Vector3):
         if msg is None:
+            self.get_logger().warn("Received None message in servo_sign_callback")
             return
-        self.servo_err_sign[:] = [msg.x, msg.y, msg.z]
+
+        sin_theta = np.sin(-self.vehicle_local_position.heading)
+        cos_theta = np.cos(-self.vehicle_local_position.heading)
+        self.servo_err_sign[:] = [cos_theta*msg.x + sin_theta*msg.y, cos_theta*msg.y - sin_theta*msg.x]
+        self.servo_yaw = msg.z
         self.servo_ts_sign = self.get_clock().now()
+        
 
     def vehicle_odometry_callback(self, msg: VehicleOdometry):
         self.vehicle_odometry = msg
@@ -326,11 +334,21 @@ class OffboardControl(Node):
     def start_transit(self, which: str):
         """which in {'CONN','SIGN'}"""
         if which == 'CONN':
-            self.current_traj = self.traj_conn
             self.fly_state = "TRANSIT_CONN"
+            self.traj_conn = WaypointTraj(
+                h0=self.h0_conn, vy0=self.vy0, vx0=self.vx0,
+                target_x=self.pose_conn.x, target_y=self.pose_conn.y,
+                current_x=self.vehicle_local_position.x, current_y=-self.vehicle_local_position.y
+            )
+            self.current_traj = self.traj_conn
         else:
-            self.current_traj = self.traj_sign
             self.fly_state = "TRANSIT_SIGN"
+            self.traj_sign = WaypointTraj(
+                h0=self.h0_sign, vy0=self.vy0, vx0=self.vx0,
+                target_x=self.pose_sign.x, target_y=self.pose_sign.y,
+                current_x=self.vehicle_local_position.x, current_y=-self.vehicle_local_position.y
+            )
+            self.current_traj = self.traj_sign
         self.mission_accomplished = False
         self.t_0 = self.get_clock().now().nanoseconds / 1e9
         self.get_logger().info(f">>> Enter {self.fly_state}")
@@ -384,38 +402,47 @@ class OffboardControl(Node):
         if source == "conn":
             err = self.servo_err_conn.copy()
             ts = self.servo_ts_conn
-        else:
+        elif source == "sign":
             err = self.servo_err_sign.copy()
             ts = self.servo_ts_sign
-
-        # 超时 → hover-hold
-        if (now - ts).nanoseconds * 1e-9 > cfg["dropout"]:
-            self.get_logger().warn(f"[{source}] vision timeout → hover-hold")
-            self.publish_offboard_control_heartbeat_signal(pos=True)
-            self.prev_sp.timestamp = int(self.get_clock().now().nanoseconds/1e3)
-            self.trajectory_setpoint_publisher.publish(self.prev_sp)
-            self.align_count = 0
-            self.last_servo_cmd = now
+        else:
+            self.get_logger().warn(f"[{source}] Unknown source")
             return
 
         # 当前 NED 位姿
         px = self.vehicle_local_position.x
         py = self.vehicle_local_position.y
         pz = self.vehicle_local_position.z  # NED: up负
+        yaw_rad = self.vehicle_local_position.heading
 
         # 计算 XY 校正（受步长与比例限幅）
         dx_cmd = float(np.clip(cfg["k_xy"] * err[0], -cfg["step_xy"], cfg["step_xy"]))
         dy_cmd = float(np.clip(cfg["k_xy"] * err[1], -cfg["step_xy"], cfg["step_xy"]))
 
         # 是否允许下沉（进入容差带后再缓慢下降）
-        if (abs(err[0]) < cfg["xy_tol"]) and (abs(err[1]) < cfg["xy_tol"]):
-            self.align_count += 1
-            dz_target = pz + cfg["descent_rate"]  # 更“负”→下降
-        else:
-            self.align_count = 0
-            dz_target = self.prev_sp.position[2]  # 保持
+        if source == "conn":
+            if (abs(err[0]) < cfg["xy_tol"]) and (abs(err[1]) < cfg["xy_tol"]):
+                self.align_count += 1
+                dz_target = pz + cfg["descent_rate"]  # 更“负”→下降
+            else:
+                self.align_count = 0
+                dz_target = self.prev_sp.position[2]  # 保持
+            yaw_cmd = 0.0
+        elif source == "sign":
+            if (abs(err[0]) < cfg["xy_tol"]) and (abs(err[1]) < cfg["xy_tol"]) and (abs(self.servo_yaw) < cfg["yaw_tol"]):
+                self.align_count += 1
+                dz_target = pz + cfg["descent_rate"]
+            else:
+                self.align_count = 0
+                dz_target = self.prev_sp.position[2]  # 保持
+
+            if (abs(self.servo_yaw) < cfg["yaw_tol"]):
+                yaw_cmd = yaw_rad
+            else:
+                yaw_cmd = yaw_rad + np.clip(self.servo_yaw, -cfg["step_yaw"], cfg["step_yaw"])
 
         target = np.array([px + dx_cmd, py + dy_cmd, dz_target], dtype=float)
+        self.get_logger().info(f"{source}>>> target x: {dx_cmd:.4f}, y: {dy_cmd:.4f}, z: {dz_target:.2f}, yaw: {yaw_cmd:.2f}, d_yaw: {self.servo_yaw:.2f}")
 
         # 发布 NED setpoint
         self.publish_offboard_control_heartbeat_signal(pos=True)
@@ -425,7 +452,7 @@ class OffboardControl(Node):
         sp.velocity  = [0.0, 0.0, 0.0]
         sp.acceleration = [0.0, 0.0, 0.0]
         sp.jerk = [0.0, 0.0, 0.0]
-        sp.yaw       = 0.0
+        sp.yaw       = yaw_cmd
         sp.yawspeed  = 0.0
         self.trajectory_setpoint_publisher.publish(sp)
 
@@ -448,11 +475,11 @@ class OffboardControl(Node):
         if self.fly_state == "BOOT":
             if not hasattr(self, "boot_frames"):
                 self.boot_frames = 0
-            sp = TrajectorySetpoint()
-            sp.timestamp = int(self.get_clock().now().nanoseconds / 1e3)
-            sp.position = [ self.initial_waypoint[0], -self.initial_waypoint[1], -self.initial_waypoint[2] ]
-            sp.yaw = 0.0
-            self.trajectory_setpoint_publisher.publish(sp)
+            # sp = TrajectorySetpoint()
+            # sp.timestamp = int(self.get_clock().now().nanoseconds / 1e3)
+            # sp.position = [ self.initial_waypoint[0], -self.initial_waypoint[1], -self.initial_waypoint[2] ]
+            # sp.yaw = 0.0
+            # self.trajectory_setpoint_publisher.publish(sp)
             self.boot_frames += 1
             offboard_bool = self.vehicle_status.nav_state == VehicleStatus.NAVIGATION_STATE_OFFBOARD
             arm_bool = self.vehicle_status.arming_state == VehicleStatus.ARMING_STATE_ARMED
@@ -518,23 +545,25 @@ class OffboardControl(Node):
 
             if self.vehicle_status.nav_state == VehicleStatus.NAVIGATION_STATE_POSCTL:
                 self.publish_offboard_control_heartbeat_signal(pos=False, vel=False, body_rate=True)
-                time.sleep(5)
+                time.sleep(3.0)
                 self.publish_offboard_control_heartbeat_signal(pos=False, vel=False, body_rate=True)
-                # self.engage_offboard_mode()
-                # self.start_transit('SIGN')
-                self.fly_state == "SERVO_CONN2"
+                self.fly_state = "SERVO_CONN2"
+                self.get_logger().info(">>> Posctl detected → SERVO_CONN2")
             return
 
         if self.fly_state == "SERVO_CONN2":
             offboard_bool = self.vehicle_status.nav_state == VehicleStatus.NAVIGATION_STATE_OFFBOARD
             arm_bool = self.vehicle_status.arming_state == VehicleStatus.ARMING_STATE_ARMED
-            
+
+            self.get_logger().info(f">>> Offboard: {offboard_bool}, Armed: {arm_bool}")
+
             if not offboard_bool:
                 self.engage_offboard_mode()
-            elif offboard_bool and not arm_bool:
-                self.arm()
-    
-            if offboard_bool and arm_bool:
+            
+            # if offboard_bool and not arm_bool:
+            #     self.arm()
+
+            if offboard_bool:
                 self.start_transit('SIGN')
                 self.get_logger().info(">>> switch 完成，进入 TRANSIT_SIGN")
 

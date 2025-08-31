@@ -27,8 +27,8 @@ class WaypointTraj(object):
         self.h0 = h0  
         self.vy0 = vy0
         self.vx0 = vx0
-        self.target_x = target_x
         self.target_y = target_y
+        self.target_x = target_x
         # self.flighttime = 4 / self.vx0
         self.flighttime = 6*np.sqrt(self.target_x**2 + self.target_y**2) / np.sqrt(self.vy0**2 + self.vx0**2)
         self.g = 9.8 # gravitation
@@ -45,13 +45,8 @@ class WaypointTraj(object):
 		        velocity=np.array([0.0, 0.0, 0.0]),
             ),
             ms.Waypoint(  # Any higher-order derivatives
-                time=self.flighttime,
+                time=self.flighttime+2.0,
                 position=np.array([self.target_x, self.target_y, h0]),
-                velocity=np.array([0.0, 0.0, 0.0])
-            ),
-            ms.Waypoint(
-                time=self.flighttime + 3.0,
-                position=np.array([self.target_x, self.target_y, h0-0.1]),
                 velocity=np.array([0.0, 0.0, 0.0])
             ),
         ]
@@ -64,7 +59,7 @@ class WaypointTraj(object):
         )
         self.polys = polys
         self.t_moving = 3.0 + self.flighttime
-        self.t_final = 3.0 + self.flighttime + 3.0
+        self.t_final = self.flighttime + 2.0
 
     def update(self, t):
         """

@@ -17,8 +17,8 @@ quad_params = {
     # Inertial properties
     #'mass': 1.428,          # without gripper kg [+]
     #'mass': 1.97,            # with ROSE gripper and batteries kg [+]
-    # 'mass': 2.027,            # with Soft_blue_and_red gripper and batteries kg [+]
-    'mass': 2.177,            # with Soft_blue_and_red gripper and batteries kg [+]
+    'mass': 2.027,            # with Soft_blue_and_red gripper and batteries kg [+]
+    # 'mass': 2.177,            # with Soft_blue_and_red gripper and batteries kg [+]
     'Ixx':  0.002354405654,     # kg*m^2 [+]
     'Iyy':  0.002629495468,     # kg*m^2 [+]
     'Izz':  0.003186782158,     # kg*m^2

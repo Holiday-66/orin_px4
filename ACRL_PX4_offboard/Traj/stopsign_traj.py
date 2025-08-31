@@ -5,7 +5,7 @@ class WaypointTraj(object):
     """
     A constant speed trajectory.
     """
-    def __init__(self, h0=10, vy0=0.5, vx0=0.5, target_x = 0, target_y = 0):
+    def __init__(self, h0=10, vy0=0.5, vx0=0.5, target_x = 0, target_y = 0, current_x = 0, current_y = 0):
         """
         This is the constructor for the Trajectory object. A fresh trajectory
         object will be constructed before each mission.
@@ -37,21 +37,11 @@ class WaypointTraj(object):
         refs = [
             ms.Waypoint(
                 time=0.0,
-                position=np.array([0.0, 0.0, h0]),
-            ),
-            ms.Waypoint(  # Any higher-order derivatives
-                time=3.0,
-                position=np.array([self.target_x/2, self.target_y/2, h0]),
-		        velocity=np.array([0.0, 0.0, 0.0]),
+                position=np.array([current_x, current_y, h0]),
             ),
             ms.Waypoint(  # Any higher-order derivatives
                 time=self.flighttime,
                 position=np.array([self.target_x, self.target_y, h0]),
-                velocity=np.array([0.0, 0.0, -0.10])
-            ),
-            ms.Waypoint(
-                time=self.flighttime + 1.0,
-                position=np.array([self.target_x, self.target_y, h0-0.1]),
                 velocity=np.array([0.0, 0.0, 0.0])
             ),
         ]
@@ -64,7 +54,7 @@ class WaypointTraj(object):
         )
         self.polys = polys
         self.t_moving = 3.0 + self.flighttime
-        self.t_final = 3.0 + self.flighttime + 1.0
+        self.t_final = self.flighttime
 
     def update(self, t):
         """

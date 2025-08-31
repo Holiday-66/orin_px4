@@ -30,16 +30,12 @@ GST_PIPELINE = (
     f"nvarguscamerasrc sensor_id={SENSOR_ID} "
     "aelock=1 "
     'exposuretimerange="32000000 32000000" '
-    'gainrange="4 6" '
+    'gainrange="2 4" '
     "! video/x-raw(memory:NVMM),"
     f"width=(int){OUT_W}, height=(int){OUT_H},"
     f"format=(string)NV12,framerate=(fraction){FPS}/1 ! "
     "nvvidconv quality=50000 ! video/x-raw,format=(string)BGRx ! appsink"
 )
-
-# Black detection (HSV) thresholds
-S_MAX = 255
-V_MAX = 100
 
 # Template: white shape on black background
 TEMPLATE_PATH = "/home/cv_ws/src/visual_servoing/visual_servoing/connector.png"
@@ -57,10 +53,13 @@ CENTER_CROP_XSHIFT = 100
 INIT_MAX_FRAMES = 50
 
 # Visualization flag
-VISUALIZE = 2
+VISUALIZE = 1
 
 # NEW: Known physical length of the black line (centimeters)
-KNOWN_LINE_LEN_CM = 5.0
+KNOWN_LINE_LEN_CM = 10.0
+
+COLOR_LOW = (85, 90, 60)
+COLOR_HIGH = (130, 255, 255)
 
 # --- Camera intrinsics (pixels) ---
 F_PX = 1068.645  # calibrated focal length in pixels
@@ -83,10 +82,10 @@ def load_template_contour(path: str) -> np.ndarray:
     return max(cnts, key=cv2.contourArea)
 
 
-def black_mask(bgr: np.ndarray, s_max: int = 80, v_max: int = 60) -> np.ndarray:
+def color_mask(bgr: np.ndarray) -> np.ndarray:
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    lo = np.array([0, 0, 0], np.uint8)
-    hi = np.array([180, s_max, v_max], np.uint8)
+    lo = np.array(COLOR_LOW, np.uint8)
+    hi = np.array(COLOR_HIGH, np.uint8)
     m = cv2.inRange(hsv, lo, hi)
     k = np.ones((3, 3), np.uint8)
     m = cv2.morphologyEx(m, cv2.MORPH_OPEN, k, iterations=1)
@@ -251,9 +250,16 @@ def fit_line_ransac_with_segment(
 
     raw_deg = (math.degrees(math.atan2(vy, vx)) + 180.0) % 180.0
     raw_rad = math.radians(raw_deg)
-    acute_deg = raw_deg if raw_deg <= 90.0 else 180.0 - raw_deg
+    acute_deg = raw_deg if raw_deg <= 90.0 else raw_deg - 180.0
     acute_rad = math.radians(acute_deg)
     return seg_p1, seg_p2, raw_deg, raw_rad, acute_deg, acute_rad, best_cnt
+
+# --- add near your imports/utilities ---
+def acute_angle_diff_rad(line_deg: float, connector_deg: float) -> float:
+    """Return smallest signed diff (line - connector) in radians, in [-pi/2, pi/2]."""
+    delta_deg = ((line_deg - connector_deg + 90.0) % 180.0) - 90.0
+    return math.radians(delta_deg)
+
 
 
 # ----------------- ROS2 Node -----------------
@@ -370,7 +376,7 @@ class VSStopSign(Node):
                 return
 
         # ---------- Per-frame processing inside the frozen circle ----------
-        black_m = black_mask(bgr, s_max=S_MAX, v_max=V_MAX)
+        black_m = color_mask(bgr)
 
         if self.frozen_circle_mask is None:
             inside_mask = black_m
@@ -399,7 +405,7 @@ class VSStopSign(Node):
 
         text_line = "center→mid vec: N/A"
         if fit is not None:
-            (sx1, sy1), (sx2, sy2), line_raw_deg, line_raw_rad, _, _, _ = fit
+            (sx1, sy1), (sx2, sy2), raw_deg, raw_rad, line_actual_deg, line_actual_rad, _ = fit
             # segment endpoints (rounded for draw)
             ep1 = (int(round(sx1)), int(round(sy1)))
             ep2 = (int(round(sx2)), int(round(sy2)))
@@ -420,6 +426,12 @@ class VSStopSign(Node):
             dx_px = (mid_x - cx)
             dy_px = (mid_y - cy)
 
+            if self.shape_angle_deg is not None:
+                rel_rad = acute_angle_diff_rad(raw_deg, self.shape_angle_deg)
+                angle_out_rad = rel_rad
+            else:
+                angle_out_rad = raw_rad  # fallback to absolute line angle
+
             # --- Depth (cm) via pinhole model using known physical length ---
             # Z = f_px * L_cm / s_px   (assumes the black line is fronto-parallel to camera)
             if seg_len_px > 1e-6:
@@ -430,16 +442,16 @@ class VSStopSign(Node):
                 dy_cm = dy_px * (Z_cm / F_PX)
                 mag_cm = math.hypot(dx_cm, dy_cm)
 
-                # Publish (dx_cm, dy_cm, angle_rad) unchanged
+                # Publish (dx_cm, dy_cm, angle_rad) in drone body frame
                 msg = Vector3()
-                msg.x = float(dx_cm/100)    # to meters
-                msg.y = float(dy_cm/100)    # use -dy_cm if you want y-up world
-                msg.z = float(line_raw_rad) # keep angle in radians
+                msg.x = float(dy_cm/100)    # to meters
+                msg.y = float(-dx_cm/100)    # use -dy_cm if you want y-up world
+                msg.z = float(angle_out_rad) # keep angle in radians
                 self.vec_pub.publish(msg)
 
                 text_line = (
                     f"center→mid: (dx={dx_cm:.2f} cm, dy={dy_cm:.2f} cm), "
-                    f"|v|={mag_cm:.2f} cm, Z≈{Z_cm:.1f} cm, θ={line_raw_deg:.1f}°"
+                    f"|v|={mag_cm:.2f} cm, Z≈{Z_cm:.1f} cm, θ={angle_out_rad:.1f}°"
                 )
             else:
                 text_line = "center→mid: segment too short for metric scale"

@@ -73,10 +73,11 @@ class OffboardControl(Node):
             history=HistoryPolicy.KEEP_LAST,
             depth=1
         )
-        # msg = wait_for_message(PoseStamped, self, '/obj_pose', 5.0)
-        # if msg is None:
-        #     self.get_logger().error("Failed to receive object pose message.")
-        #     sys.exit(1)
+
+        msg = wait_for_message(PoseStamped, self, '/obj_pose', 5.0)
+        if msg is None:
+            self.get_logger().error("Failed to receive object pose message.")
+            sys.exit(1)
 
         # Create publishers
         self.offboard_control_mode_publisher = self.create_publisher(
@@ -119,9 +120,9 @@ class OffboardControl(Node):
 
         # set the throw relevant parameters
         # self.h0=1.50 # height, with controller handling ball offset
-        self.h0=1.65 # height with offset
-        self.vy0=1
-        self.vx0=1
+        self.h0=1.50 # height with offset
+        self.vy0=1.00
+        self.vx0=1.00
         self.T0 = (self.vy0 + np.sqrt(self.vy0**2 + 2 * 9.8 * self.h0))/9.8
 
         self.target_offset = 1
@@ -153,21 +154,14 @@ class OffboardControl(Node):
 
         # self.trajectory = WaypointTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0,
         #                                target_x=self.target_offset, target_y=self.target_offset)
-        
-        
 
-        # msg = wait_for_message(PoseStamped, self, '/obj_pose', 5.0)
-        # if msg is None:
-        #     self.get_logger().error("Failed to receive object pose message.")
-        #     sys.exit(1)
-        # obj_pose = msg.pose.position
-
-        # print(f"initial position (ENU) is= {obj_pose}")
-        # self.trajectory = WaypointTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0,
-        #                                target_x=obj_pose.x, target_y=obj_pose.y)
-        
+        obj_pose = msg.pose.position
+        print(f"initial position (ENU) is= {obj_pose}")
         self.trajectory = WaypointTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0,
-                                       target_x=1.553, target_y=0.68)
+                                       target_x=obj_pose.x, target_y=obj_pose.y)
+        
+        # self.trajectory = WaypointTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0,
+        #                                target_x=1942/1000, target_y=-57/1000)
 
         # initialize the geometric controller
         self.controller = QuadGeoCtrl(quad_params, logging=True, L1thrust=True, offset=[0,0,0])
@@ -230,7 +224,7 @@ class OffboardControl(Node):
         
         sin_theta = np.sin(-self.vehicle_local_position.heading)
         cos_theta = np.cos(-self.vehicle_local_position.heading)
-        self.servo_err[:] = [cos_theta*msg.x - sin_theta*msg.y, sin_theta*msg.x + cos_theta*msg.y]
+        self.servo_err[:] = [cos_theta*msg.x + sin_theta*msg.y, cos_theta*msg.y - sin_theta*msg.x]
         self.servo_yaw = msg.z
         self.servo_ts = self.get_clock().now()
 
@@ -422,7 +416,7 @@ class OffboardControl(Node):
         VehicleCommand.VEHICLE_CMD_DO_SET_ACTUATOR, param1 = target_position)
         self.get_logger().info('Gripper Moving to' + str(target_position))
 
-    def stopsign_servoing_step(self, k_xy=0.6, step_xy=0.05, step_yaw=5*np.pi/180, descent_rate=0.01):
+    def stopsign_servoing_step(self, k_xy=0.6, step_xy=0.075, step_yaw=5*np.pi/180, descent_rate=0.01):
         """based on latest (dx,dy,dz) generate local set-point.
         k_xy        - 位置误差到目标位移的比例 (0~1)
         step_xy     - 单次允许的最大 xy 纠正 [m]
@@ -441,22 +435,8 @@ class OffboardControl(Node):
 
         err = self.servo_err.copy()   # dx,dy,dz
         # --- XY 纠正 ---
-        # dx_cmd = np.clip(k_xy * err[0], -step_xy, step_xy)
-        # dy_cmd = np.clip(k_xy * err[1], -step_xy, step_xy)
-
-        norm = np.hypot(err[0], err[1])
-        if norm < 30:
-            dx_cmd, dy_cmd = 0.0, 0.0
-        else:
-            z = (self.vehicle_local_position.z - 0.825) * 1000 # mm
-            mag = (0.35476*z/norm - 320.1214/norm + 47.0337) / 1000 # m
-            dx_cmd = np.clip(k_xy * mag * err[0]/norm, -step_xy, step_xy)
-            dy_cmd = np.clip(k_xy * mag * err[1]/norm, -step_xy, step_xy)
-
-
-        # stop sign gives back unit vectors
-        dx_cmd = step_xy * err[0]
-        dy_cmd = step_xy * err[1]
+        dx_cmd = np.clip(k_xy * err[0], -step_xy, step_xy)
+        dy_cmd = np.clip(k_xy * err[1], -step_xy, step_xy)
 
         # 当前位置 (NED)
         px = self.vehicle_local_position.x
@@ -466,20 +446,16 @@ class OffboardControl(Node):
 
         # --- 高度逻辑 ---
         if abs(err[0]) < 0.03 and abs(err[1]) < 0.03 and abs(self.servo_yaw) < np.deg2rad(10.0):
-            # self.counter += 1
-            # dz_cmd = self.prev_sp.position[2]
             # 对准以后才允许下降
-            # if self.counter >= 5:
             self.get_logger().info(f">>> x: {err[0]}, y: {err[1]} < 0.01, yaw: {self.servo_yaw} < 10 deg")
             dz_cmd = pz + descent_rate            # 负值 → 向下
-            # self.counter = 0
         else:
             dz_cmd = self.prev_sp.position[2]                     # 先把 XY 对准再下沉
         
         if (abs(self.servo_yaw) < np.deg2rad(10.0)):
-            self.servo_yaw = yaw_rad
+            yaw_cmd = yaw_rad
         else:
-            self.servo_yaw = yaw_rad + np.clip(self.servo_yaw, -step_yaw, step_yaw)
+            yaw_cmd = yaw_rad + np.clip(self.servo_yaw, -step_yaw, step_yaw)
 
         target = np.array([px + dx_cmd, py + dy_cmd, dz_cmd])
 
@@ -490,7 +466,7 @@ class OffboardControl(Node):
         sp = TrajectorySetpoint()
         sp.timestamp = int(self.get_clock().now().nanoseconds/1e3)
         sp.position  = [target[0], target[1], target[2]]
-        sp.yaw       = self.servo_yaw
+        sp.yaw       = yaw_cmd
         sp.yawspeed  = 0.0
         self.trajectory_setpoint_publisher.publish(sp)
         
@@ -500,7 +476,7 @@ class OffboardControl(Node):
         self.prev_sp.velocity  = [0.0, 0.0, 0.0]
         self.prev_sp.acceleration = [0.0, 0.0, 0.0]
         self.prev_sp.jerk = [0.0, 0.0, 0.0]
-        self.prev_sp.yaw       = self.servo_yaw
+        self.prev_sp.yaw       = yaw_cmd
         self.prev_sp.yawspeed = 0.0
 
         self.last_servo_cmd = now

@@ -38,7 +38,7 @@ MIN_R, MIN_AREA         = 20, 500
 SCORE_THR, FILL_THR     = 0.06, 0.5
 W_SHAPE, W_CENTER, W_PRED, W_RAD = 1.0, 0.8, 1.5, 1.0
 F_PX         = 1068.645      # calibrated focal length in px
-R_REAL_CM    = (60/2) / 1000
+R_REAL_CM    = (70/2) / 1000
 diag    = math.hypot(OUT_W, OUT_H)
 
 def template_contour(path: str):
