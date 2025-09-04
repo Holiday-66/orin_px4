@@ -9,7 +9,7 @@ import math
 
 # Enum → file path map (extend as needed)
 TEMPLATES = {
-    "circle":     "/home/cv_ws/src/visual_servoing/visual_servoing/circle.png",
+    "circle":        "/home/cv_ws/src/visual_servoing/visual_servoing/circle.png",
     "square":     "/home/cv_ws/src/visual_servoing/visual_servoing/square.png"
 }
 
@@ -76,7 +76,7 @@ def generate_launch_description():
 
         DeclareLaunchArgument(
             'diameter',
-            default_value='5.0',
+            default_value='60.0',
             description='Physical diameter (float).'
         ),
 

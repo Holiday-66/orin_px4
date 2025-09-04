@@ -152,7 +152,7 @@ class OffboardControl(Node):
             },
             "sign": {
                 "k_xy": 0.6, "step_xy": 0.075, "descent_rate": 0.01,
-                "xy_tol": 0.03, "dropout": 0.15, "align_frames": 5,
+                "xy_tol": 0.03, "dropout": 0.15, "align_frames": 1,
                 "landing_alt": -0.15, "yaw_tol": np.deg2rad(10.0), "step_yaw": np.deg2rad(5.0)  # stop sign 顶部附近高度（示例）
             }
         }
@@ -171,7 +171,7 @@ class OffboardControl(Node):
         # -------------- 生成两段轨迹 --------------
         # 按你的 WaypointTraj 接口生成，h0 是进入几何阶段的“目标高度”
         self.h0_conn = 1.10
-        self.h0_sign = 1.50
+        self.h0_sign = 1.80
         self.vx0 = 1.0
         self.vy0 = 1.0
 
@@ -405,6 +405,10 @@ class OffboardControl(Node):
         elif source == "sign":
             err = self.servo_err_sign.copy()
             ts = self.servo_ts_sign
+            if err is None or ts is None:
+                self.get_logger().warn(f"[{source}] Incomplete servo command")
+                err[0] = 1000.0
+                err[1] = 1000.0
         else:
             self.get_logger().warn(f"[{source}] Unknown source")
             return
@@ -428,6 +432,7 @@ class OffboardControl(Node):
                 self.align_count = 0
                 dz_target = self.prev_sp.position[2]  # 保持
             yaw_cmd = 0.0
+            target = np.array([2249/1000, -904.6/1000, dz_target], dtype=float)
         elif source == "sign":
             if (abs(err[0]) < cfg["xy_tol"]) and (abs(err[1]) < cfg["xy_tol"]) and (abs(self.servo_yaw) < cfg["yaw_tol"]):
                 self.align_count += 1
@@ -440,8 +445,10 @@ class OffboardControl(Node):
                 yaw_cmd = yaw_rad
             else:
                 yaw_cmd = yaw_rad + np.clip(self.servo_yaw, -cfg["step_yaw"], cfg["step_yaw"])
+            
+            target = np.array([2314/1000, 922/1000, dz_target], dtype=float)
 
-        target = np.array([px + dx_cmd, py + dy_cmd, dz_target], dtype=float)
+        # target = np.array([px + dx_cmd, py + dy_cmd, dz_target], dtype=float)
         self.get_logger().info(f"{source}>>> target x: {dx_cmd:.4f}, y: {dy_cmd:.4f}, z: {dz_target:.2f}, yaw: {yaw_cmd:.2f}, d_yaw: {self.servo_yaw:.2f}")
 
         # 发布 NED setpoint
@@ -593,16 +600,15 @@ class OffboardControl(Node):
 
         # ========= SERVO_SIGN（对准 + 栖停/挂靠）=========
         if self.fly_state == "SERVO_SIGN":
-            self.servoing_step("sign")
-
             cfg = self.servo_cfg["sign"]
+            self.servoing_step("sign")
             pz = self.vehicle_local_position.z
 
             # 条件满足：进入“PERCHED”而不是直接 LAND/DISARM
-            if self.align_count >= cfg["align_frames"] and pz <= cfg["landing_alt"]:
-                self.fly_state = "PERCHED"
-                self.perch_start_ts = self.get_clock().now()
-                self.get_logger().info(">>> 对准 stop sign 完成 → PERCHED（保持）")
+            # if self.align_count >= cfg["align_frames"] and pz <= cfg["landing_alt"]:
+                # self.fly_state = "PERCHED"
+                # self.perch_start_ts = self.get_clock().now()
+                # self.get_logger().info(">>> 对准 stop sign 完成 → PERCHED（保持）")
             return
 
         # ========= PERCHED（保持悬停/挂靠，不断喂同一 setpoint）=========

@@ -42,7 +42,14 @@ class WaypointTraj(object):
             ms.Waypoint(  # Any higher-order derivatives
                 time=self.flighttime,
                 position=np.array([self.target_x, self.target_y, h0]),
-                velocity=np.array([0.0, 0.0, 0.0])
+                velocity=np.array([0.0, 0.0, 0.0]),
+                acceleration=np.array([0.0, 0.0, 0.0])
+            ),
+            ms.Waypoint(  # Any higher-order derivatives
+                time=self.flighttime + 1.0,
+                position=np.array([self.target_x, self.target_y, h0]),
+                velocity=np.array([0.0, 0.0, 0.0]),
+                acceleration=np.array([0.0, 0.0, 0.0])
             ),
         ]
         polys = ms.generate_trajectory(
@@ -54,7 +61,7 @@ class WaypointTraj(object):
         )
         self.polys = polys
         self.t_moving = 3.0 + self.flighttime
-        self.t_final = self.flighttime
+        self.t_final = self.flighttime + 1.0
 
     def update(self, t):
         """

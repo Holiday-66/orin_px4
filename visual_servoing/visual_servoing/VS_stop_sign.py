@@ -40,7 +40,7 @@ GST_PIPELINE = (
 # Template: white shape on black background
 TEMPLATE_PATH = "/home/cv_ws/src/visual_servoing/visual_servoing/connector.png"
 SCORE_THR = 0.50
-MIN_AREA = 2000
+MIN_AREA = 20000
 
 # Circle ROI scale (inside shape’s min enclosing circle)
 CIRCLE_SCALE = 0.75
@@ -58,8 +58,8 @@ VISUALIZE = 1
 # NEW: Known physical length of the black line (centimeters)
 KNOWN_LINE_LEN_CM = 10.0
 
-COLOR_LOW = (85, 90, 60)
-COLOR_HIGH = (130, 255, 255)
+COLOR_LOW = (60, 65, 60)
+COLOR_HIGH = (150, 255, 255)
 
 # --- Camera intrinsics (pixels) ---
 F_PX = 1068.645  # calibrated focal length in pixels
