@@ -33,12 +33,10 @@ gst_pipeline = (
 )
 
 # ─── Detection parameters (unchanged) ──────────────────────────────────────────
-TEMPLATE      = "cutout.png"
 MIN_R, MIN_AREA         = 20, 500
 SCORE_THR, FILL_THR     = 0.06, 0.5
 W_SHAPE, W_CENTER, W_PRED, W_RAD = 1.0, 0.8, 1.5, 1.0
 F_PX         = 1068.645      # calibrated focal length in px
-R_REAL_CM    = (70/2) / 1000
 diag    = math.hypot(OUT_W, OUT_H)
 
 def template_contour(path: str):
@@ -70,11 +68,16 @@ class VS_node(Node):
         # declare and read debug parameter
         self.declare_parameter('debug', 0)
         self.declare_parameter('mode', 0)
+        self.declare_parameter('diameter', 60.0)
         self.declare_parameter('template_path', "/home/cv_ws/src/visual_servoing/visual_servoing/circle.png")
         self.debug = self.get_parameter('debug').value
         self.mode = self.get_parameter('mode').value
         self.template_path = self.get_parameter('template_path').value
         self.CNT = template_contour(self.template_path)
+        self.R_REAL = (self.get_parameter('diameter').value / 2) / 1000  # in meters
+
+        print(self.R_REAL)
+        print(self.template_path)
 
         # publisher for dx, dy, Z_surface
         self.pub = self.create_publisher(Vector3, 'center_offset', 10)
@@ -172,8 +175,8 @@ class VS_node(Node):
             sT, x, y, r, ss, sc, sp, sr = best
 
             # compute distance and offsets
-            Z_center  = (F_PX * R_REAL_CM) / r
-            Z_surface = Z_center - R_REAL_CM
+            Z_center  = (F_PX * self.R_REAL) / r
+            Z_surface = Z_center - self.R_REAL
             dx_px = x - side/2
             dy_px = y - side/2
             dx = dx_px * Z_center / F_PX
