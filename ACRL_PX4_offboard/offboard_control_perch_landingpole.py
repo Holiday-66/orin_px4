@@ -73,7 +73,7 @@ class OffboardControl(Node):
             history=HistoryPolicy.KEEP_LAST,
             depth=1
         )
-        msg = wait_for_message(PoseStamped, self, '/obj_pose', 5.0)
+        msg = wait_for_message(PoseStamped, self, '/obj_pose', 200.0)
         if msg is None:
             self.get_logger().error("Failed to receive object pose message.")
             sys.exit(1)
