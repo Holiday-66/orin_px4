@@ -7,9 +7,7 @@ import torch
 import requests
 import numpy as np
 from PIL import Image
-import plotly.express as px
 import matplotlib.pyplot as plt
-import plotly.graph_objects as go
 from transformers import (
     AutoModelForMaskGeneration, AutoProcessor, AutoModelForZeroShotObjectDetection,
     Sam2Processor, Sam2Model
@@ -237,7 +235,7 @@ def detect(
     """
     detector_id = detector_id if detector_id is not None else "IDEA-Research/grounding-dino-tiny"
     processor = AutoProcessor.from_pretrained(detector_id)
-    grounding_model = AutoModelForZeroShotObjectDetection.from_pretrained(detector_id).to(device)
+    grounding_model = AutoModelForZeroShotObjectDetection.from_pretrained(detector_id).to(device).eval()
 
     inputs = processor(images=image, text=labels, return_tensors="pt").to(device)
     with torch.no_grad():
@@ -323,14 +321,14 @@ if __name__ == "__main__":
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"Using device: {device}")
 
-    image_url = "test3.jpg"
+    image_url = r"test3.jpg"
     labels = "green pole."
     bbox_threshold = 0.3
     text_threshold = 0.2
 
     detector_id = "IDEA-Research/grounding-dino-tiny"
-    segmenter_id = "facebook/sam2.1-hiera-large"
-    # segmenter_id = "facebook/sam2.1-hiera-tiny"
+    # segmenter_id = "facebook/sam2.1-hiera-large"
+    segmenter_id = "facebook/sam2.1-hiera-tiny"
 
     start = time.time()
     image_array, detections = grounded_segmentation(
