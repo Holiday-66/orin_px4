@@ -3,11 +3,17 @@ code_dir = os.path.dirname(os.path.realpath(__file__))
 
 import cv2
 import numpy as np
+import torch
 import pyrealsense2 as rs
 import time
 
+from PIL import Image
+from typing import Optional
+
 from ultralytics import YOLO, SAM, FastSAM
 import random
+
+from Grounded_SAM2.grounded_sam2 import grounded_segmentation
 
 def create_mask():
     points = []
@@ -305,6 +311,65 @@ def seg_create_mask_rgb(
     cv2.destroyAllWindows()
     # print(f"Mask saved to {mask_path}")
     return final_mask
+
+def grounded_sam2_create_mask(
+    image: np.ndarray,
+    labels: str,
+    bbox_threshold: float = 0.3,
+    text_threshold: float = 0.2,
+    detector_id: Optional[str] = "onnx-community/grounding-dino-tiny-ONNX",
+    segmenter_id: Optional[str] = "facebook/sam2.1-hiera-large",
+    polygon_refinement: bool = True,
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+) -> np.ndarray:
+    """
+    Run Grounded-SAM2 and return only the mask from the highest-score detection.
+    Returns a single (H, W) uint8 mask (0/255). If no mask is found, returns all zeros.
+    """
+    H, W = image.shape[:2]
+    pil_img = Image.fromarray(image) if isinstance(image, np.ndarray) else image
+
+    # detect -> segment (your existing pipeline)
+    _, detections = grounded_segmentation(
+        image=pil_img,
+        labels=labels,
+        threshold=bbox_threshold,
+        text_threshold=text_threshold,
+        polygon_refinement=polygon_refinement,
+        detector_id=detector_id,
+        segmenter_id=segmenter_id,
+        device=device,
+    )
+
+    # pick the best-scoring detection that has a mask
+    best = None
+    best_score = -float("inf")
+    for det in detections:
+        if det.mask is not None and det.score > best_score:
+            best = det
+            best_score = det.score
+
+    # no valid mask -> return empty
+    if best is None:
+        return np.zeros((H, W), dtype=np.uint8)
+
+    m = np.asarray(best.mask)
+
+    # binarize to {0,255}
+    if m.dtype != np.uint8:
+        # if it's bool/float/logits, threshold >0
+        m = (m > 0).astype(np.uint8) * 255
+
+    # collapse any stray channel dim
+    if m.ndim == 3:
+        # use max across channels in case it's (H,W,3) or similar
+        m = m.max(axis=-1).astype(np.uint8)
+
+    # defensive resize (should already match from post_process)
+    if m.shape != (H, W):
+        m = cv2.resize(m, (W, H), interpolation=cv2.INTER_NEAREST)
+
+    return m
 
 
 if __name__ == "__main__":

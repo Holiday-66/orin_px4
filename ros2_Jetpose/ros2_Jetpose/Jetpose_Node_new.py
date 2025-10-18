@@ -82,10 +82,10 @@ class Jetpose_Node(Node):
         self.tfb      = TransformBroadcaster(self)
 
         # one‑time mask acquisition (interactive)
-        self.mask = seg_create_mask()
-        if len(self.mask.shape) == 3:
-            self.mask = cv2.cvtColor(self.mask, cv2.COLOR_BGR2GRAY)
-        self.mask = self.mask.astype(bool)
+        # self.mask = seg_create_mask()
+        # if len(self.mask.shape) == 3:
+        #     self.mask = cv2.cvtColor(self.mask, cv2.COLOR_BGR2GRAY)
+        # self.mask = self.mask.astype(bool)
 
         # --- RealSense init ----------------------------------------------------
         self.pipeline = rs.pipeline()
@@ -149,7 +149,11 @@ class Jetpose_Node(Node):
         depth[(depth < 1e-3) | (depth > 3.0)] = 0.0  # depth filter
 
         if self.i_frame == -1:
-            self.mask = seg_create_mask_rgb()
+            # self.mask = seg_create_mask_rgb()
+            self.mask = grounded_sam2_create_mask(image=color,
+                                                  labels="green pole",
+                                                  bbox_threshold=0.3,
+                                                  text_threshold=0.2)
             if len(self.mask.shape) == 3:
                 self.mask = cv2.cvtColor(self.mask, cv2.COLOR_BGR2GRAY)
             self.mask = self.mask.astype(bool)

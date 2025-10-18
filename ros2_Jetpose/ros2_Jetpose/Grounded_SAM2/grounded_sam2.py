@@ -300,7 +300,7 @@ def segment(
 
 def grounded_segmentation(
     image: Union[Image.Image, str],
-    labels: List[str],
+    labels: str,
     threshold: float = 0.3,
     text_threshold: float = 0.2,
     polygon_refinement: bool = True,
