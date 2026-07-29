@@ -1,6 +1,6 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
-from ringdrone_params import quad_params
+from parameters.ringdrone_params import quad_params
 
 # for logging controller params
 import os

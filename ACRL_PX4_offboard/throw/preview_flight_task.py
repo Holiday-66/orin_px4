@@ -1,13 +1,13 @@
 
 # --- allow this runner to import the shared modules one level up ---
 import os as _os, sys as _sys  # noqa: E402
-_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "shared"))
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), ".."))
 # this script previews the trajectories's position, velocity, attitude, and angular rates.
 
-from Traj.throw_traj import ThrowTraj
-from Traj.throw_traj_outdoor import ThrowTrajOutdoor
-from Traj.circular_traj_contAcc import CircularTraj_ContAcc
-from Traj.piecewisePolynomial_traj import PiecewisePolynomial
+from traj.throw_traj import ThrowTraj
+from traj.throw_traj_outdoor import ThrowTrajOutdoor
+from traj.circular_traj_contAcc import CircularTraj_ContAcc
+from traj.piecewisePolynomial_traj import PiecewisePolynomial
 import numpy as np
 import matplotlib.pyplot as plt
 

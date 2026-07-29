@@ -2,7 +2,7 @@
 
 # --- allow this runner to import the shared modules one level up ---
 import os as _os, sys as _sys  # noqa: E402
-_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "shared"))
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), ".."))
 
 import rclpy
 from rclpy.node import Node
@@ -19,9 +19,9 @@ from px4_msgs.msg import (
 )
 from geometry_msgs.msg import Vector3, PoseStamped
 
-from ROSE_params import quad_params
-from quadrotor_geoCtrl import QuadGeoCtrl
-from Traj.stopsign_traj import WaypointTraj
+from parameters.ROSE_params import quad_params
+from control.quadrotor_geoCtrl import QuadGeoCtrl
+from traj.stopsign_traj import WaypointTraj
 
 
 def wait_for_message(msg_type, node, topic, timeout=None, qos_profile=10):

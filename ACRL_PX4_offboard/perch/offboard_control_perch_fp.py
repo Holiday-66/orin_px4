@@ -2,7 +2,7 @@
 
 # --- allow this runner to import the shared modules one level up ---
 import os as _os, sys as _sys  # noqa: E402
-_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "shared"))
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), ".."))
 
 import rclpy
 from rclpy.node import Node
@@ -13,18 +13,18 @@ from scipy.spatial.transform import Rotation
 import numpy as np
 
 import time
-from ROSE_params import quad_params
-# from utils.george_params import quad_params
+from parameters.ROSE_params import quad_params
+# from parameters.george_params import quad_params
 
 # from quadrotor_mpc import QuadMPC # MPC
-from quadrotor_geoCtrl import QuadGeoCtrl # geometric control
+from control.quadrotor_geoCtrl import QuadGeoCtrl # geometric control
 
-# from Traj.circular_traj  import CircularTraj
-# from Traj.throw_traj import ThrowTraj
-from Traj.waypoint_traj import WaypointTraj
-# from Traj.hover_traj  import HoverTraj
-# from Traj.polynomial_traj import Polynomial 
-# from Traj.speed_traj import ConstantSpeed
+# from traj.circular_traj  import CircularTraj
+# from traj.throw_traj import ThrowTraj
+from traj.waypoint_traj import WaypointTraj
+# from traj.hover_traj  import HoverTraj
+# from traj.polynomial_traj import Polynomial 
+# from traj.speed_traj import ConstantSpeed
 
 from geometry_msgs.msg import PoseStamped
 

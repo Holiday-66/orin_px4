@@ -9,40 +9,47 @@ geometric-control core.
 
 ## Layout
 
-| Directory  | Contents |
-|------------|----------|
-| `shared/`  | Geometric controller, parameter sets, and `Traj/` generators. Imported by every project. |
-| `ring/`    | **Ring drone — the current active project.** |
-| `perch/`   | Perching and visual-servoing runners (previous drone). |
-| `throw/`   | Ball-throwing runners (previous drone). |
-| `tools/`   | Log analysis and plotting. |
-| `archive/` | Superseded or one-off scripts kept for reference. |
-| `logs/`    | Flight logs (`data-*.csv`) and generated plots. Git-ignored. |
+| Directory     | Contents |
+|---------------|----------|
+| `control/`    | Geometric controllers. |
+| `parameters/` | Drone parameter sets (mass, inertia, gains, thrust scale). |
+| `traj/`       | Trajectory generators. |
+| `ring/`       | **Ring drone — the current active project.** |
+| `perch/`      | Perching and visual-servoing runners (previous drone). |
+| `throw/`      | Ball-throwing runners (previous drone). |
+| `tools/`      | Log analysis, plotting, and helpers. |
+| `archive/`    | Superseded or one-off scripts kept for reference. |
+| `logs/`       | Flight logs (`data-*.csv`) and generated plots. Git-ignored. |
 
-`Traj/` and the controller live in `shared/` rather than being split per
-project because the split does not follow project lines — for example the
-perch runners import `Traj.throw_traj`, and nearly everything imports
-`quadrotor_geoCtrl`.
+`control/`, `parameters/` and `traj/` are shared by all three projects rather
+than duplicated per project, because the dependencies do not follow project
+lines — the perch runners import `traj.throw_traj`, and nearly every runner
+imports `control.quadrotor_geoCtrl`.
+
+The layout and import paths deliberately match the simulation repo, so
+controller and trajectory files can be copied between the two without editing
+imports.
 
 ## Running
 
-Run a runner directly; it locates `shared/` on its own:
+Run a runner directly; it locates the shared packages on its own:
 
 ```bash
 python3 ring/ring_circle.py
 ```
 
 Each runner in `ring/`, `perch/`, `throw/` and `archive/` starts with a short
-bootstrap that puts `shared/` on `sys.path`:
+bootstrap that puts the package root on `sys.path`:
 
 ```python
 import os as _os, sys as _sys
-_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "shared"))
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), ".."))
 ```
 
 This is needed because Python puts the *script's own* directory on `sys.path`,
-not the working directory, so a runner in a subfolder cannot otherwise see
-`shared/`. Keep those two lines when adding a new runner.
+not the working directory, so a runner in a subfolder cannot otherwise import
+`control.*`, `parameters.*` or `traj.*`. Keep those two lines when adding a
+new runner.
 
 Logs are written to the working directory you launch from. Move them into
 `logs/` (or launch from there) so the analysis tool finds them.
@@ -65,9 +72,9 @@ error and plots position, attitude, velocity, angular velocity and commands
 | Role | File |
 |------|------|
 | Runner | `ring/ring_circle.py` |
-| Controller | `shared/quadrotor_geoCtrl.py` |
-| Parameters | `shared/ringdrone_params.py` |
-| Trajectory | `shared/Traj/circular_traj.py` |
+| Controller | `control/quadrotor_geoCtrl.py` |
+| Parameters | `parameters/ringdrone_params.py` |
+| Trajectory | `traj/circular_traj.py` |
 
 ### Frame convention
 

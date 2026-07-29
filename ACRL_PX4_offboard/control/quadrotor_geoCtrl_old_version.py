@@ -1,7 +1,7 @@
 import numpy as np
 import os
 from scipy.spatial.transform import Rotation
-from ROSE_params import quad_params
+from parameters.ROSE_params import quad_params
 
 # for logging controller params
 import csv
