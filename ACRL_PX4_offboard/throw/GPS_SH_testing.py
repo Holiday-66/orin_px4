@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 
+# --- allow this runner to import the shared modules one level up ---
+import os as _os, sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "shared"))
+
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy, DurabilityPolicy
@@ -9,7 +13,7 @@ from scipy.spatial.transform import Rotation
 import numpy as np
 
 import time
-from ringdrone_params import quad_params
+from ROSE_params import quad_params
 # from utils.george_params import quad_params
 
 # from quadrotor_mpc import QuadMPC # MPC
@@ -18,7 +22,7 @@ from quadrotor_geoCtrl import QuadGeoCtrl # geometric control
 from Traj.circular_traj  import CircularTraj
 from Traj.throw_traj import ThrowTraj
 # from Traj.throw_traj_outdoor import ThrowTrajOutdoor
-# from Traj.throw_traj_outdoor_A1 import ThrowTrajOutdoor
+from Traj.throw_traj_outdoor_A1 import ThrowTrajOutdoor
 # from Traj.hover_traj  import HoverTraj
 # from Traj.polynomial_traj import Polynomial 
 # from Traj.speed_traj import ConstantSpeed
@@ -82,17 +86,22 @@ class OffboardControl(Node):
         self.vx0=4
         self.T0 = (self.vy0 + np.sqrt(self.vy0**2 + 2 * 9.8 * self.h0))/9.8
         self.target_offset = 10      
-        # self.trajectory = ThrowTrajOutdoor(h0 = self.h0, vy0=self.vy0, vx0=self.vx0, target_x=self.target_offset)
+        self.trajectory = ThrowTrajOutdoor(h0 = self.h0, vy0=self.vy0, vx0=self.vx0, target_x=self.target_offset)
 
         # newly added for triggering the throw action
-        # self.throwTimeBegin = self.trajectory.start_throw_time
-        # self.throwTimeEnd = self.trajectory.start_hover2_time
+        self.throwTimeBegin = self.trajectory.start_throw_time
+        self.throwTimeEnd = self.trajectory.start_hover2_time
 
         # circular trajectory configuration
-        self.trajectory = CircularTraj(center=np.array([0,0,0.5]), radius=0.7, freq=0.2, yaw_bool=False, plane='XY', direction='CCW',t_final=30)
+        # self.trajectory = CircularTraj(radius=1,freq=0.2)
+
+        # set current home postion (south quad well lid)
+        self.latitude = np.float32(401036296.0 / 1e7)
+        self.longitude = np.float32(-882271632.0 / 1e7)
+        self.altitude = np.float32(227.974) #in meter
 
         # initialize the geometric controller
-        self.controller = QuadGeoCtrl(quad_params, logging=True, L1thrust=False, offset=[0,0,-0.15])
+        self.controller = QuadGeoCtrl(quad_params, logging=True, L1thrust=True, offset=[0,0,-0.15])
         initState = self.trajectory.update(0)
         self.initialReferencePosition = initState['x']
         self.t_0 = self.get_clock().now().nanoseconds / 10**9
@@ -299,6 +308,18 @@ class OffboardControl(Node):
         msg.timestamp = int(self.get_clock().now().nanoseconds/1000)
         self.vehicle_command_publisher.publish(msg)
     
+    def gps_sethome(self):
+        command = VehicleCommand()
+        # command.timestamp = int(self.get_clock().now().to_msg().sec * 1e9)
+        command.command = VehicleCommand.VEHICLE_CMD_DO_SET_HOME
+        command.param1 = 0.0
+        command.param5 = float(self.latitude)
+        command.param6 = float(self.longitude)
+        command.param7 = float(self.altitude)
+
+        print(f"GPS set home : latitude = {command.param5}, longitude = {command.param6}, altitude = {command.param7}")
+        self.vehicle_command_publisher.publish(command)
+    
     def move_gripper(self, target_position):  
         # target_position range: -1 to 1
         # ROSE
@@ -314,15 +335,19 @@ class OffboardControl(Node):
         # keep sending the heart beat signal
         if self.offboard_setpoint_counter < 141:
             self.publish_offboard_control_heartbeat_signal(pos=True, vel=False, body_rate=False)
+        
+        # GPS set home
+        if self.offboard_setpoint_counter >= 0.0 and self.offboard_setpoint_counter <= 20:
+            self.gps_sethome()
 
         # engage offboard mode
         if self.offboard_setpoint_counter >= 20 and self.offboard_setpoint_counter <= 30:
-            if self.vehicle_status.nav_state != VehicleStatus.NAVIGATION_STATE_OFFBOARD:
-                self.engage_offboard_mode()
-                self.offboard_setpoint_counter = 29 # latch the counter unless the offboard mode is engaged
-            else:
-                self.offboard_setpoint_counter = 31 
-                self.publish_offboard_control_heartbeat_signal(pos=True, vel=False, body_rate=False)
+           # if self.vehicle_status.nav_state != VehicleStatus.NAVIGATION_STATE_OFFBOARD:
+            self.engage_offboard_mode()
+               # self.offboard_setpoint_counter = 29 # latch the counter unless the offboard mode is engaged
+            #else:
+                #self.offboard_setpoint_counter = 30 
+            self.publish_offboard_control_heartbeat_signal(pos=True, vel=False, body_rate=False)
 
         # send arm command
         if self.offboard_setpoint_counter > 30 and self.offboard_setpoint_counter <= 40:
@@ -330,12 +355,12 @@ class OffboardControl(Node):
                 self.arm()
                 self.offboard_setpoint_counter = 39 # latch the counter unless the vehicle is armed
             else:
-                self.offboard_setpoint_counter = 41
+                self.offboard_setpoint_counter = 40
             self.publish_offboard_control_heartbeat_signal(pos=True, vel=False, body_rate=False)
 
         # send the grasp command before taking off
         if self.offboard_setpoint_counter > 40 and self.offboard_setpoint_counter <= 140:
-            # self.move_gripper(-1.0) # grasp
+            self.move_gripper(-1.0) # grasp
             self.publish_offboard_control_heartbeat_signal(pos=True, vel=False, body_rate=False)
 
 
@@ -346,9 +371,9 @@ class OffboardControl(Node):
                 t_now = self.geometric_tracking_control()
 
                 # check time to see if it's time to throw (caution: throw time hard coded)
-                # if t_now > self.throwTimeBegin + 1.0  and t_now <= self.throwTimeBegin + 1.02:
-                #     self.move_gripper(1.0) # throw
-                #     self.get_logger().info("Throw action triggered ...")
+                if t_now > self.throwTimeBegin + 1.0  and t_now <= self.throwTimeBegin + 1.02:
+                    self.move_gripper(1.0) # throw
+                    self.get_logger().info("Throw action triggered ...")
 
             else:
                 self.move_to_initial_waypoint()

@@ -71,11 +71,26 @@ def parse_args():
 
 
 def pick_latest_csv():
-    """Newest data-*.csv in the current directory."""
-    candidates = sorted(glob.glob("data-*.csv"), key=os.path.getmtime, reverse=True)
+    """
+    Newest data-*.csv, searching the package logs/ directory first and then
+    the current directory, so this works whether it is run from tools/ or
+    from wherever the logs happen to be.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    search_dirs = [
+        os.path.normpath(os.path.join(here, "..", "logs")),  # tools/ -> ../logs
+        os.path.join(os.getcwd(), "logs"),
+        os.getcwd(),
+    ]
+
+    candidates = []
+    for directory in search_dirs:
+        candidates.extend(glob.glob(os.path.join(directory, "data-*.csv")))
+
     if not candidates:
-        sys.exit("No data-*.csv found in %s. Pass a path explicitly." % os.getcwd())
-    return candidates[0]
+        sys.exit("No data-*.csv found in any of:\n  %s\nPass a path explicitly."
+                 % "\n  ".join(search_dirs))
+    return max(candidates, key=os.path.getmtime)
 
 
 def load_log(path):

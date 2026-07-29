@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 
+# --- allow this runner to import the shared modules one level up ---
+import os as _os, sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "shared"))
+
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy, DurabilityPolicy
 from px4_msgs.msg import OffboardControlMode, TrajectorySetpoint, VehicleCommand, VehicleLocalPosition, VehicleStatus, VehicleAttitude, VehicleOdometry, VehicleRatesSetpoint
 from scipy.spatial.transform import Rotation
-
-from geometry_msgs.msg import Vector3
 
 import numpy as np
 
@@ -17,48 +19,17 @@ from ROSE_params import quad_params
 # from quadrotor_mpc import QuadMPC # MPC
 from quadrotor_geoCtrl import QuadGeoCtrl # geometric control
 
-# from Traj.circular_traj  import CircularTraj
-# from Traj.throw_traj import ThrowTraj
+from Traj.circular_traj  import CircularTraj
+from Traj.throw_traj import ThrowTraj
 from Traj.waypoint_traj import WaypointTraj
 # from Traj.hover_traj  import HoverTraj
 # from Traj.polynomial_traj import Polynomial 
 # from Traj.speed_traj import ConstantSpeed
 
-from geometry_msgs.msg import PoseStamped
-
-
-import sys
-
 import traceback # for debugging
 
-from rclpy.task import Future            # available in Humble
-
-def wait_for_message(msg_type, node, topic, timeout=None, qos_profile=10):
-    """
-    Subscribe once to *topic* and block until the first message arrives
-    or *timeout* (seconds) expires. Returns the message or None.
-    """
-    future = Future()
-
-    # ❶ temporary subscription
-    sub = node.create_subscription(
-        msg_type, topic,
-        lambda msg: (not future.done()) and future.set_result(msg),
-        qos_profile
-    )
-
-    start = node.get_clock().now()
-    while rclpy.ok():
-        rclpy.spin_once(node, timeout_sec=0.1)
-        if future.done():                      # got a message
-            node.destroy_subscription(sub)    # clean up
-            return future.result()
-        if timeout is not None:
-            elapsed = (node.get_clock().now() - start).nanoseconds / 1e9
-            if elapsed >= timeout:
-                node.get_logger().error(f'Timed out waiting for {topic}')
-                node.destroy_subscription(sub)
-                return None
+#Junjie Gao: add the following line to import the message type from vicon_receiver
+from vicon_receiver.msg import Position
 
 class OffboardControl(Node):
     """Node for controlling a vehicle in offboard mode."""
@@ -73,10 +44,6 @@ class OffboardControl(Node):
             history=HistoryPolicy.KEEP_LAST,
             depth=1
         )
-        msg = wait_for_message(PoseStamped, self, '/obj_pose', 200.0)
-        if msg is None:
-            self.get_logger().error("Failed to receive object pose message.")
-            sys.exit(1)
 
         # Create publishers
         self.offboard_control_mode_publisher = self.create_publisher(
@@ -97,10 +64,8 @@ class OffboardControl(Node):
             VehicleAttitude, '/fmu/out/vehicle_attitude', self.vehicle_attitude_callback, qos_profile)
         self.vehicle_odometry_subscriber = self.create_subscription(
             VehicleOdometry, '/fmu/out/vehicle_odometry', self.vehicle_odometry_callback, qos_profile)
-        self.servo_sub = self.create_subscription(
-            Vector3, '/center_offset', self.servo_callback, 10) 
-        # self.obj_pose_sub = self.create_subscription(
-        #     PoseStamped, 'obj_pose', self.obj_pose_callback, 10)
+        #Junjie Gao: add the following line to subscribe to the vicon data, will cahnge to the pole topic later
+        self.mocap_sub = self.create_subscription(Position, '/vicon/landing/landing', self.vicon_callback, 10)
 
         # Initialize variables
         self.offboard_setpoint_counter = 0
@@ -108,9 +73,9 @@ class OffboardControl(Node):
         self.vehicle_status = VehicleStatus()
         self.mission_accomplished = False # turn to True after the trajectory finishes tracking 
         # self.hover_triggered = False  # 悬停触发
-        self.landing_alt = -0.15    # 着陆高度阈值
+        self.landing_altitude = 0.35    # 着陆高度阈值
 
-        # Defining the OPC problem and the ref. trajecctory
+#        # Defining the OPC problem and the ref. trajecctory
         self.get_logger().info("Initializing geoemtric controller...")
 
         # control rate
@@ -118,23 +83,12 @@ class OffboardControl(Node):
         self.control_frequency = quad_params['dt'] # geometric control, with body_rates interface
 
         # set the throw relevant parameters
-        self.h0=1.30 # height, with controller handling ball offset
+        self.h0=1.5 # height, with controller handling ball offset
         # self.h0=1.65 # height with offset
         self.vy0=1
         self.vx0=1
         self.T0 = (self.vy0 + np.sqrt(self.vy0**2 + 2 * 9.8 * self.h0))/9.8
 
-        self.target_offset = 1
-
-        self.fly_state = "BOOT"
-        self.boot_frames = 0
-        self.landing_alt_ned = -0.15      # 距地 15 cm 时切 LAND（NED：z 接近 0）
-        self.servo_err = np.zeros(3)      # (dx,dy,dz)，你的伺服订阅回调里更新
-        self.servo_ts = self.get_clock().now()
-        self.servo_rate_hz = 25.0 # 伺服回调频率
-        self.last_servo_cmd = self.get_clock().now() # 上次伺服命令的时间戳
-
-    
         # throw maneuver configuration
         # self.trajectory = ThrowTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0, target_x=self.target_offset)
         
@@ -149,60 +103,51 @@ class OffboardControl(Node):
         #     max_speed=1.0,
         #     hover_duration=5.0
         # )
-
-        # self.trajectory = WaypointTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0,
-        #                                target_x=self.target_offset, target_y=self.target_offset)
-        
-        obj_pose = msg.pose.position
-
-        print(f"initial position (ENU) is= {obj_pose}")
-        self.trajectory = WaypointTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0,
-                                       target_x=obj_pose.x, target_y=obj_pose.y)
+        #self.trajectory = WaypointTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0, target_x=self.target_offset,target_y=self.target_offset)
 
         # initialize the geometric controller
-        self.controller = QuadGeoCtrl(quad_params, logging=True, L1thrust=True, offset=[0,0,0])
-        initState = self.trajectory.update(0)
-        self.initialReferencePosition = initState['x']
-        self.t_0 = self.get_clock().now().nanoseconds / 10**9
-        self.initial_waypoint = self.get_initiliazation_pos()
-        print(f"initial position (ENU) is= {self.initial_waypoint}")
-        self.get_logger().info("geometric controller initialized.")
-
+        self.count = 0
+        self.trajectory = None
+        self.controller = None
+        self.initialReferencePosition = None
+        self.t_0 = None
+        self.initial_waypoint = None
 
         self.state = [0, 0, 0] + [0, 0, 0] + [1, 0, 0, 0] + [0, 0, 0]
         self.reached_initial_waypoint = False
+        
+    def vicon_callback(self, msg):
+        self.count = self.count + 1
+        # Position [x, y, z] in meters
+        px = (msg.x_trans - 881.72 + 892.632)/1000.0 #perch 893.632
+        py = (msg.y_trans - 966.75 + 997.691)/1000.0 #perch
+        #py = (msg.y_trans - 966.75 + 987.691)/1000.0
+        pz = (msg.z_trans - 175.5  + 135.34)/1000.0
+        # vehicle_odom.position = [-py, px, pz] # NWU to ENU
+        position = [px, -py, -pz] # NWU to NED
 
-        self.prev_sp = TrajectorySetpoint()
-        self.prev_sp.timestamp = int(self.get_clock().now().nanoseconds/1e3)
-        self.prev_sp.position  = [0.0, 0.0, -1.0]
-        self.prev_sp.velocity  = [0.0, 0.0, 0.0]
-        self.prev_sp.acceleration = [0.0, 0.0, 0.0]
-        self.prev_sp.jerk = [0.0, 0.0, 0.0]
-        self.prev_sp.yaw       = 0.0
-        self.prev_sp.yawspeed = 0.0
-
-        self.counter = 0 # 伺服对准计数器
-
-        print("\nPress ENTER to start control timer...")
-        input()  # Wait for user to press Enter
-
-        # configure the sampling time
-        self.timer = self.create_timer(self.control_frequency, self.timer_callback)
-
-    # def obj_pose_callback(self, pose_msg):
-    #     """Callback function for the object pose subscriber."""
-    #     # Convert the PoseStamped message to a numpy array
-    #     self.obj_pos = np.array([
-    #         pose_msg.pose.position.x,
-    #         pose_msg.pose.position.y,
-    #         pose_msg.pose.position.z
-    #     ])
-    #     self.obj_ori = np.array([
-    #         pose_msg.pose.orientation.x,
-    #         pose_msg.pose.orientation.y,
-    #         pose_msg.pose.orientation.z,
-    #         pose_msg.pose.orientation.w
-    #     ])
+        # Orinetation [w, x, y, z]
+        # ox = msg.x_rot
+        # oy = msg.y_rot
+        # oz = msg.z_rot
+        # ow = msg.w
+        # # vehicle_odom.q = [ow, -oy, ox, oz] # NWU to ENU
+        # vehicle_odom.q = [ow, ox, -oy, -oz] # NWU to NED
+        # self.trajectory = WaypointTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0, target_x=self.target_x,target_y=self.target_y)
+        # self.target_x = px
+        # self.target_y = py
+        # self.target_z = pz
+        if(self.count <= 1):
+            self.trajectory = WaypointTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0, target_x=px,target_y=py)
+            self.controller = QuadGeoCtrl(quad_params, logging=True, L1thrust=True, offset=[0,0,-0.15])
+            initState = self.trajectory.update(0)
+            self.initialReferencePosition = initState['x']
+            self.t_0 = self.get_clock().now().nanoseconds / 10**9
+            self.initial_waypoint = self.get_initiliazation_pos()
+            print(f"initial position (ENU) is= {self.initial_waypoint}")
+            self.get_logger().info("geometric controller initialized.")
+            # configure the sampling time
+            self.timer = self.create_timer(self.control_frequency, self.timer_callback)
 
     def vehicle_local_position_callback(self, vehicle_local_position):
         """Callback function for vehicle_local_position topic subscriber."""
@@ -211,14 +156,6 @@ class OffboardControl(Node):
     def vehicle_attitude_callback(self, vehicle_attitude):
         """Callback function for vehicle_attitude topic subscriber."""
         self.vehicle_attitude = vehicle_attitude
-    
-    def servo_callback(self, msg: Vector3):
-        # need to transform into ned
-        if msg is None:
-            self.get_logger().warn("Received None message in servo_callback")
-            return
-        self.servo_err[:] = [msg.x, msg.y, msg.z]
-        self.servo_ts = self.get_clock().now()
 
     def vehicle_odometry_callback(self, vehicle_odometry):
         """Callback function for vehicle_odometry topic subscriber."""
@@ -407,188 +344,55 @@ class OffboardControl(Node):
         self.publish_vehicle_command(
         VehicleCommand.VEHICLE_CMD_DO_SET_ACTUATOR, param1 = target_position)
         self.get_logger().info('Gripper Moving to' + str(target_position))
-
-    def servoing_step(self, k_xy=0.6, step_xy=0.05, descent_rate=0.01):
-        """based on latest (dx,dy,dz) generate local set-point.
-        k_xy        - 位置误差到目标位移的比例 (0~1)
-        step_xy     - 单次允许的最大 xy 纠正 [m]
-        descent_rate- 满足阈值后每步下沉量 [m] (NED坐标为负)
-            """
-        
-        now = self.get_clock().now()
-        dt = (now - self.last_servo_cmd).nanoseconds / 1e9 
-        if dt < 1.0/self.servo_rate_hz:
-            # self.publish_offboard_control_heartbeat_signal(pos=True)
-            # self.trajectory_setpoint_publisher.publish(self.prev_sp)
-            return
-
-        self.get_logger().info(">>> SERVOING")
-
-        err = self.servo_err.copy()   # dx,dy,dz
-        # --- XY 纠正 ---
-        dx_cmd = np.clip(k_xy * err[0], -step_xy, step_xy)
-        dy_cmd = np.clip(k_xy * err[1], -step_xy, step_xy)
-
-        # 当前位置 (NED)
-        px = self.vehicle_local_position.x
-        py = self.vehicle_local_position.y
-        pz = self.vehicle_local_position.z    # 注意 NED 下 z < 0
-
-        # --- 高度逻辑 ---
-        if abs(err[0]) < 0.03 and abs(err[1]) < 0.03:
-            # self.counter += 1
-            # dz_cmd = self.prev_sp.position[2]
-            # 对准以后才允许下降
-            # if self.counter >= 5:
-            self.get_logger().info(f">>> x: {err[0]}, y: {err[1]} < 0.01")
-            dz_cmd = pz + descent_rate            # 负值 → 向下
-            # self.counter = 0
-        else:
-            dz_cmd = self.prev_sp.position[2]                     # 先把 XY 对准再下沉
-
-        target = np.array([px + dx_cmd, py + dy_cmd, dz_cmd])
-
-        self.get_logger().info(f">>>target x: {dx_cmd}, y: {dy_cmd}, z: {dz_cmd}")
-
-        # 发送 set-point
-        self.publish_offboard_control_heartbeat_signal(pos=True)
-        sp = TrajectorySetpoint()
-        sp.timestamp = int(self.get_clock().now().nanoseconds/1e3)
-        sp.position  = [target[0], target[1], target[2]]
-        sp.yaw       = 0.0
-        sp.yawspeed  = 0.0
-        self.trajectory_setpoint_publisher.publish(sp)
-        
-        self.prev_sp = TrajectorySetpoint()
-        self.prev_sp.timestamp = int(self.get_clock().now().nanoseconds/1e3)
-        self.prev_sp.position  = [target[0], target[1], target[2]]
-        self.prev_sp.velocity  = [0.0, 0.0, 0.0]
-        self.prev_sp.acceleration = [0.0, 0.0, 0.0]
-        self.prev_sp.jerk = [0.0, 0.0, 0.0]
-        self.prev_sp.yaw       = 0.0
-        self.prev_sp.yawspeed = 0.0
-
-        self.last_servo_cmd = now
-
-        # 若满足降落条件 -> 切 LAND
-        if (abs(err[0]) < 0.02 and abs(err[1]) < 0.02
-                and pz < self.landing_alt):      # NED z 负值更大
-            # 继续下沉直到高度阈值
-            pass
-        elif pz >= self.landing_alt:
-            self.fly_state = "LAND"  
       
 
     def timer_callback(self) -> None:
-        """
-        主循环（按状态机）：
-        BOOT → MOVE_TO_INITIAL → MISSION → SERVOING → LAND → DISARM_WAIT → DONE
-        """
+        # Phase 1: 基础准备
+        if self.offboard_setpoint_counter < 141:
+            self.publish_offboard_control_heartbeat_signal(pos=True, vel=False, body_rate=False)
 
-        # 统一喂心跳：几何控制阶段用 body_rate，其余阶段用 position
-        if getattr(self, "fly_state", "BOOT") == "MISSION":
-            self.publish_offboard_control_heartbeat_signal(pos=False, vel=False, body_rate=True)
-        else:
-            self.publish_offboard_control_heartbeat_signal(pos=True,  vel=False, body_rate=False)
+        # Phase 2: 模式切换
+        if 20 <= self.offboard_setpoint_counter <= 30:
+            self.engage_offboard_mode()
+            self.publish_offboard_control_heartbeat_signal(pos=True, vel=False, body_rate=False)
 
-        # ========= BOOT =========
-        if self.fly_state == "BOOT":
-            # 连续发 10 帧位置 setpoint，便于进入 offboard
-            if not hasattr(self, "boot_frames"):
-                self.boot_frames = 0
+        # Phase 3: 解锁
+        if 30 < self.offboard_setpoint_counter <= 40:
+            self.arm()
+            self.publish_offboard_control_heartbeat_signal(pos=True, vel=False, body_rate=False)
 
-            sp = TrajectorySetpoint()
-            sp.timestamp = int(self.get_clock().now().nanoseconds / 1e3)
-            # 在初始期就把飞机“盯”在初始化航点（注意 ENU->NED 的 y,z 取反）
-            sp.position = [self.initial_waypoint[0],
-                        -self.initial_waypoint[1],
-                        -self.initial_waypoint[2]]
-            sp.yaw = 0.0
-            self.trajectory_setpoint_publisher.publish(sp)
-            self.boot_frames += 1
+        # Phase 4: 抓取器控制
+        if 40 < self.offboard_setpoint_counter <= 140:
+            self.move_gripper(-1.0)  # 关闭抓取器
+            self.publish_offboard_control_heartbeat_signal(pos=True, vel=False, body_rate=False)
 
-            offboard_bool = self.vehicle_status.nav_state == VehicleStatus.NAVIGATION_STATE_OFFBOARD
-            arm_bool = self.vehicle_status.arming_state == VehicleStatus.ARMING_STATE_ARMED
-
-            if self.boot_frames >= 10 and not offboard_bool:
-                self.engage_offboard_mode()
-            elif self.boot_frames >= 15 and offboard_bool and not arm_bool:
-                self.arm()
-    
-            if offboard_bool and arm_bool:
-                self.fly_state = "MOVE_TO_INITIAL"
-                self.get_logger().info(">>> BOOT 完成，进入 MOVE_TO_INITIAL")
-            return
-
-        # ========= MOVE_TO_INITIAL =========
-        if self.fly_state == "MOVE_TO_INITIAL":
-            self.move_to_initial_waypoint()
+        # Phase 5: 轨迹跟踪
+        if self.offboard_setpoint_counter > 140 and \
+           self.vehicle_status.nav_state == VehicleStatus.NAVIGATION_STATE_OFFBOARD:
+            
             if self.reached_initial_waypoint:
-                self.fly_state = "MISSION"
-                self.get_logger().info(">>> 到达初始航点，进入 MISSION（几何控制）")
-            return
+                t_now = self.geometric_tracking_control()
+                
+                # 在悬停阶段打开抓取器
+                if self.trajectory.t_moving < t_now <= self.trajectory.t_final:
+                    self.move_gripper(1.0)
+            else:
+                self.move_to_initial_waypoint()
+                if self.offboard_setpoint_counter == 141:
+                    self.get_logger().info("Moving to initial waypoint ...")
 
-        # ========= MISSION（几何控制）=========
-        if self.fly_state == "MISSION":
-            t_now = self.geometric_tracking_control()
-            # 你的 geometric_tracking_control() 在结束时会把 self.mission_accomplished = True
-            if self.mission_accomplished:
-                self.prev_sp = TrajectorySetpoint()
-                self.prev_sp.timestamp = int(self.get_clock().now().nanoseconds/1e3)
-                self.prev_sp.position  = [self.vehicle_local_position.x, self.vehicle_local_position.y, self.vehicle_local_position.z]
-                self.prev_sp.velocity  = [0.0, 0.0, 0.0]
-                self.prev_sp.acceleration = [0.0, 0.0, 0.0]
-                self.prev_sp.jerk = [0.0, 0.0, 0.0]
-                self.prev_sp.yaw       = 0.0
-                self.prev_sp.yawspeed = 0.0
-                self.fly_state = "SERVOING"
-                self.counter = 0
-                self.get_logger().info(">>> 轨迹完成，进入 SERVOING（视觉伺服）")
-            return
-
-        # ========= SERVOING（视觉伺服微调+下沉）=========
-        if self.fly_state == "SERVOING":
-            # 确保视觉数据不过期（需要你在 __init__ 里初始化 self.servo_ts = self.get_clock().now()）
-            if (self.get_clock().now() - self.servo_ts).nanoseconds > 1e8:  # >0.1s
-                self.get_logger().warn("视觉数据超时，悬停等待…")
-                self.counter = 0
-                self.publish_offboard_control_heartbeat_signal(pos=True)
-                self.prev_sp.timestamp = int(self.get_clock().now().nanoseconds/1e3)
-                self.trajectory_setpoint_publisher.publish(self.prev_sp)
-                return
-
-            # 你已经写好的：根据 self.servo_err 生成局部 TrajectorySetpoint
-            self.servoing_step()
-
-            # 近地阈值（NED：z 接近 0）。建议 __init__ 里设 self.landing_alt_ned = -0.15
-            if self.vehicle_local_position.z >= self.landing_alt:
-                self.fly_state = "LAND"
-                self.get_logger().info(f"local position z: {self.vehicle_local_position.z}")
-                self.get_logger().info(">>> SERVOING 完成，进入 LAND")
-            return
-
-        # ========= LAND =========
-        if self.fly_state == "LAND":
+        # Phase 6: 着陆处理
+        if self.mission_accomplished:
+            self.get_logger().info("Reached final waypoint. Landing...")
             self.land()
-            self.fly_state = "DISARM_WAIT"
-            self.land_start_ts = self.get_clock().now()
-            return
-
-        # ========= DISARM_WAIT =========
-        if self.fly_state == "DISARM_WAIT":
-            # 等 4s 或者检测到已接近地面就解锁（NED：z > -0.05 约等于离地 5cm）
-            if ((self.get_clock().now() - self.land_start_ts).nanoseconds > 4e9
-                or self.vehicle_local_position.z > -0.05):
-                self.disarm()
-                self.fly_state = "DONE"
-                self.get_logger().info(">>> 着陆并解锁完成，任务结束")
+            # 根据实际高度判断着陆完成
+            if self.vehicle_local_position.z < self.landing_altitude:
+                self.move_gripper(-1.0)
+                print('Gripper Locked')
+                print('Disarm manually when safe')
                 exit(0)
-            return
 
-        # ========= DONE =========
-        if self.fly_state == "DONE":
-            return
-
+        self.offboard_setpoint_counter += 1
 
 def main(args=None) -> None:
     print('Starting offboard control node...')

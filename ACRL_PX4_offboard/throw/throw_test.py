@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 
+# --- allow this runner to import the shared modules one level up ---
+import os as _os, sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "shared"))
+
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy, DurabilityPolicy
@@ -10,6 +14,7 @@ import numpy as np
 
 import time
 from ROSE_params import quad_params
+# from utils.george_params import quad_params
 
 # from quadrotor_mpc import QuadMPC # MPC
 from quadrotor_geoCtrl import QuadGeoCtrl # geometric control
@@ -35,6 +40,9 @@ class OffboardControl(Node):
             history=HistoryPolicy.KEEP_LAST,
             depth=1
         )
+
+        self.receive_init_h = False
+        self.init_h = 0.0
 
         # Create publishers
         self.offboard_control_mode_publisher = self.create_publisher(
@@ -67,25 +75,25 @@ class OffboardControl(Node):
 
         # control rate
         # Pos: 20 hz vel: 50 hz rates: 250 hz
-        self.control_frequency = 1/100 # geometric control, with body_rates interface
+        self.control_frequency = quad_params['dt'] # geometric control, with body_rates interface
 
         # set the throw relevant parameters
-        self.h0=1.5 # height
+        self.h0=4.5 + self.init_h # height, with controller handling ball offset
+        # self.h0=1.65 # height with offset
         self.vy0=0
-        self.vx0=2
+        self.vx0=8.0
         self.T0 = (self.vy0 + np.sqrt(self.vy0**2 + 2 * 9.8 * self.h0))/9.8
 
         self.target_offset = 2
 
         # throw maneuver configuration
-        use_transition = True
-        self.trajectory = ThrowTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0, target_x=self.target_offset, use_transition = use_transition)
+        self.trajectory = ThrowTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0, target_x=self.target_offset)
         
         # circular trajectory configuration
-        #self.trajectory = CircularTraj(radius=1,freq=0.2)
+        # self.trajectory = CircularTraj(radius=1,freq=0.2)
 
         # initialize the geometric controller
-        self.controller = QuadGeoCtrl(quad_params, logging=True)
+        self.controller = QuadGeoCtrl(quad_params, logging=True, L1thrust=True, offset=[0,0,-0.15])
         initState = self.trajectory.update(0)
         self.initialReferencePosition = initState['x']
         self.t_0 = self.get_clock().now().nanoseconds / 10**9
@@ -111,6 +119,11 @@ class OffboardControl(Node):
     def vehicle_odometry_callback(self, vehicle_odometry):
         """Callback function for vehicle_odometry topic subscriber."""
         self.vehicle_odometry = vehicle_odometry
+
+        if not self.receive_init_h:
+            self.init_h = vehicle_odometry.position[2]
+            self.receive_init_h = True
+            self.get_logger().info(f"Initial height set to {self.init_h} m")
         # NED to ENU (not standard conversion, note y-axis)
         self.state[0] = vehicle_odometry.position[0]
         self.state[1] = -vehicle_odometry.position[1]
@@ -219,9 +232,9 @@ class OffboardControl(Node):
 
     def geometric_tracking_control(self):
         # Note: the above calculation is suitable for actual vehicle, not for SITL
-        # thrust_max = quad_params['mass']*9.8/0.3 # 0.45 is the ratio of throttle needed to get the SITL drone to hover in QGC
-        thrust_max = 46.648
-        # thrust_max = quad_params['rotor_speed_max']**2 * quad_params['k_eta'] * 4 
+        # 0.3 is the ratio of throttle needed to get ROSE drone (no ROSE, just done) to hover 
+        thrust_max = quad_params['thrust_max']
+        # thrust_max = 46.648 # hardcoded for ROSE drone
 
         # Publish the offboard control msg
         self.publish_offboard_control_heartbeat_signal(pos=False, vel=False, body_rate=True)
@@ -315,7 +328,7 @@ class OffboardControl(Node):
 
         # send the grasp command before taking off
         if self.offboard_setpoint_counter > 40 and self.offboard_setpoint_counter <= 140:
-            self.move_gripper(1.0) # grasp
+            self.move_gripper(-1.0) # grasp
             self.publish_offboard_control_heartbeat_signal(pos=True, vel=False, body_rate=False)
 
 
@@ -326,8 +339,8 @@ class OffboardControl(Node):
                 t_now = self.geometric_tracking_control()
 
                 # check time to see if it's time to throw (caution: throw time hard coded)
-                if t_now >6.0 and t_now <= 6+0.02:
-                    self.move_gripper(-1.0) # throw
+                if t_now >5.8 and t_now <= 5.8+0.04:
+                    self.move_gripper(1.0) # throw
 
             else:
                 self.move_to_initial_waypoint()
