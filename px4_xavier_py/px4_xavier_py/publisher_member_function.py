@@ -47,11 +47,15 @@ class PX4AndXavier(Node):
         # vehicle_command.param7 = 0.0
 
 
-        # Timestamp is automatically set inside PX4
-        vehicle_odom.timestamp = 0
-        vehicle_odom.timestamp_sample = 0
+        stamp = msg.header.stamp
+        timestamp_sample = stamp.sec * 1000000 + stamp.nanosec // 1000
+        if timestamp_sample == 0:
+            timestamp_sample = self.get_clock().now().nanoseconds // 1000
 
-        vehicle_odom.pose_frame = 2 # FRD world-fixed frame, arbitrary heading reference
+        vehicle_odom.timestamp = self.get_clock().now().nanoseconds // 1000
+        vehicle_odom.timestamp_sample = timestamp_sample
+
+        vehicle_odom.pose_frame = VehicleOdometry.POSE_FRAME_NED
 
         # Position [x, y, z] in meters
         px = msg.pose.position.x
@@ -78,12 +82,13 @@ class PX4AndXavier(Node):
         vehicle_odom.q = [ow, ox, -oy, -oz] # NWU to NED
 
         # Other parameters
-        vehicle_odom.velocity_frame = 2
+        vehicle_odom.velocity_frame = VehicleOdometry.VELOCITY_FRAME_NED
         vehicle_odom.velocity = [0.0, 0.0, 0.0] # in m/s
         vehicle_odom.angular_velocity = [0.0, 0.0, 0.0] # in body-fixed frame (rad/s)
         vehicle_odom.position_variance = [0.0, 0.0, 0.0]
         vehicle_odom.orientation_variance = [0.0, 0.0, 0.0]
         vehicle_odom.velocity_variance = [0.0, 0.0, 0.0]
+        vehicle_odom.quality = 100
 
         # Publish
         self.odom_pub.publish(vehicle_odom)

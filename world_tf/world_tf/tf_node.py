@@ -48,9 +48,9 @@ class TFNode(Node):
                                             Duration(seconds=0.05))
         except TransformException as e:
             self.get_logger().warn(f"Transform lookup failed: {e}, skipping this tick")
-            if (self.get_clock().now() - self.start_time) > Duration(seconds=self.try_time):
-                self.get_logger().error("Transform lookup failed after 10 seconds, giving up")
-                raise KeyboardInterrupt
+            # if (self.get_clock().now() - self.start_time) > Duration(seconds=self.try_time):
+            #     self.get_logger().error("Transform lookup failed after 10 seconds, giving up")
+            #     raise KeyboardInterrupt
             return
         
         pose_msg = PoseStamped()

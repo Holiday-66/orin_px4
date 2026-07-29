@@ -23,7 +23,8 @@ setup(
     # tests_require=['pytest'],
     entry_points={
         'console_scripts': [
-            'frame_node = frame_up.frame_node:main'
+            'frame_node = frame_up.frame_node:main',
+            'optitrack_frame_node = frame_up.optitrack_frame_node:main',
         ],
     },
 )

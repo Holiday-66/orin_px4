@@ -1,6 +1,6 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
-from utils.george_params import quad_params
+from ringdrone_params import quad_params
 
 # for logging controller params
 import os
@@ -22,7 +22,7 @@ class QuadGeoCtrl:
 
         # Quadrotor physical parameters.
         # only mass is needed
-        self.mass            = quad_params['mass'] # kg
+        self.mass = quad_params['mass'] # kg
 
         self.g = 9.81 # m/s^2
 
@@ -79,12 +79,6 @@ class QuadGeoCtrl:
         # for logging and debugging
         self.logging = logging
         if logging:
-            # # Get current date and time
-            # current_time = datetime.now()
-            # # Format the date and time as a string
-            # formatted_time = current_time.strftime("%Y-%m-%d_%H-%M-%S")
-            # # Define the file name with the formatted date and time
-            # file_name = f"myfile_{formatted_time}.csv"
 
             # Get the current date
             current_date = datetime.now().strftime("%Y-%m-%d")
@@ -96,7 +90,7 @@ class QuadGeoCtrl:
             existing_files = [f for f in os.listdir(directory) if f.startswith(f"data-{current_date}") and f.endswith(".csv")]
 
             # Count the files that match the pattern
-            file_number = len(existing_files) + 1  # +1 because the count starts from 1
+            file_number = len(existing_files) + 1  
 
             # Define the file name with the formatted date and the count
             if L1thrust:
@@ -189,7 +183,8 @@ class QuadGeoCtrl:
 
         def geometric_controller(self, time, state, flat_output):
             # split the state
-            state = np.stack(state)
+            # state = np.stack(state)
+            state = np.concatenate(state)
             x = state[0:3].reshape(3,1)
             v = state[3:6].reshape(3,1)
             R = Rotation.from_quat(state[6:10],scalar_first=True).as_matrix() # important: scipy rotation has quaterion's last element as the scalar term by default
@@ -295,7 +290,9 @@ class QuadGeoCtrl:
                                            w_des.reshape(3,), # desired angular velocity
                                            cmd_f,            # thrust command
                                            cmd_w             # angular velocity command
-                ))            
+                ))  
+            else:
+                row_data = None          
             return cmd_f, cmd_w, row_data
 
 
@@ -383,6 +380,7 @@ class QuadGeoCtrl:
 
             # considering the offset 
             # (if offset = [0,0,0], then this is the original geometric control / L1)
+            state = np.concatenate(state)
             W = np.array(state[10:13])
             R = Rotation.from_quat(state[6:10],scalar_first=True).as_matrix() # important: scipy rotation has quaterion's last element as the scalar term by default
             R_dot = R @ wedge(W.reshape(3,1))

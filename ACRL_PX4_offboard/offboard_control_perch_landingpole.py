@@ -118,7 +118,7 @@ class OffboardControl(Node):
         self.control_frequency = quad_params['dt'] # geometric control, with body_rates interface
 
         # set the throw relevant parameters
-        self.h0=1.50 # height, with controller handling ball offset
+        self.h0=1.30 # height, with controller handling ball offset
         # self.h0=1.65 # height with offset
         self.vy0=1
         self.vx0=1
@@ -153,12 +153,6 @@ class OffboardControl(Node):
         # self.trajectory = WaypointTraj(h0 = self.h0, vy0=self.vy0, vx0=self.vx0,
         #                                target_x=self.target_offset, target_y=self.target_offset)
         
-        
-
-        # msg = wait_for_message(PoseStamped, self, '/obj_pose', 5.0)
-        # if msg is None:
-        #     self.get_logger().error("Failed to receive object pose message.")
-        #     sys.exit(1)
         obj_pose = msg.pose.position
 
         print(f"initial position (ENU) is= {obj_pose}")
@@ -513,10 +507,15 @@ class OffboardControl(Node):
             self.trajectory_setpoint_publisher.publish(sp)
             self.boot_frames += 1
 
-            if self.boot_frames == 10:
+            offboard_bool = self.vehicle_status.nav_state == VehicleStatus.NAVIGATION_STATE_OFFBOARD
+            arm_bool = self.vehicle_status.arming_state == VehicleStatus.ARMING_STATE_ARMED
+
+            if self.boot_frames >= 10 and not offboard_bool:
                 self.engage_offboard_mode()
-            elif self.boot_frames == 12:
+            elif self.boot_frames >= 15 and offboard_bool and not arm_bool:
                 self.arm()
+    
+            if offboard_bool and arm_bool:
                 self.fly_state = "MOVE_TO_INITIAL"
                 self.get_logger().info(">>> BOOT 完成，进入 MOVE_TO_INITIAL")
             return
